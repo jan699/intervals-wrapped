@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="cs">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0e1113" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Intervals Wrapped — Tvůj sportovní rok v příběhu</title>
+    <meta
+      name="description"
+      content="Proměň svá tréninková data z Intervals.icu v interaktivní roční přehled ve stylu Spotify a Strava Wrapped. Připojení přes API klíč, nahrání CSV exportu i stažení souhrnné karty jako PNG."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Syne:wght@700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./src/styles/main.css" />
+  </head>
+  <body>
+    <div id="app" class="app-root">
+      <!-- SETUP / LANDING VIEW -->
+      <main id="setup-view" class="setup-view">
+        <header class="site-header">
+          <div class="brand">
+            <span class="brand__mark" aria-hidden="true"></span>
+            <span class="brand__name">INTERVALS WRAPPED</span>
+          </div>
+          <button type="button" id="btn-header-demo" class="btn btn--subtle">
+            Ukázka na demo datech
+          </button>
+        </header>
+
+        <section class="setup-grid">
+          <div class="setup-hero">
+            <p class="hero-kicker mono-num">ROČNÍ SPORTOVNÍ PŘEHLED</p>
+            <h1 class="hero-title">
+              Tvůj rok na Intervals.icu jako interaktivní příběh.
+            </h1>
+            <p class="hero-desc">
+              Kilometry, nastoupané metry, křivka formy CTL, nejsilnější měsíc i tvůj sportovní archetyp. Vše běží lokálně v prohlížeči a na konci si můžeš stáhnout souhrnnou kartu jako PNG.
+            </p>
+
+            <div class="hero-highlights">
+              <div class="highlight-item">
+                <span class="highlight-item__num mono-num">01</span>
+                <div>
+                  <strong>Všechny sporty automaticky</strong>
+                  <p>Kolo, běh, trail, plavání, síla i běžky v jednom čistém přehledu.</p>
+                </div>
+              </div>
+              <div class="highlight-item">
+                <span class="highlight-item__num mono-num">02</span>
+                <div>
+                  <strong>Soukromí na prvním místě</strong>
+                  <p>API klíč ani CSV soubor nikam neukládáme. Analýza probíhá přímo u tebe.</p>
+                </div>
+              </div>
+              <div class="highlight-item">
+                <span class="highlight-item__num mono-num">03</span>
+                <div>
+                  <strong>Export souhrnné karty (PNG)</strong>
+                  <p>3 barevné motivy v rozlišení 1080×1920 připravené ke sdílení do Stories.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="setup-panel" aria-label="Připojení dat z Intervals.icu">
+            <div class="panel-section">
+              <label class="field-label">OBDOBÍ PŘEHLEDU</label>
+              <div class="period-pills" id="period-selector" role="radiogroup" aria-label="Výběr období">
+                <button type="button" class="pill is-active" data-period="last365">Posledních 365 dní</button>
+                <button type="button" class="pill" data-period="2026">2026</button>
+                <button type="button" class="pill" data-period="2025">2025</button>
+                <button type="button" class="pill" data-period="2024">2024</button>
+                <button type="button" class="pill" data-period="all">Všechna data</button>
+              </div>
+            </div>
+
+            <div class="source-tabs" role="tablist" aria-label="Zdroj dat">
+              <button type="button" role="tab" aria-selected="true" class="tab-btn is-active" data-tab="api" id="tab-api">
+                Intervals.icu API
+              </button>
+              <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab="csv" id="tab-csv">
+                Nahrát CSV
+              </button>
+              <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab="demo" id="tab-demo">
+                Demo režim
+              </button>
+            </div>
+
+            <!-- TAB: API -->
+            <form id="form-api" class="tab-panel is-active" data-panel="api">
+              <div class="field">
+                <label for="input-athlete-id" class="field-label">ATHLETE ID (VOLITELNÉ)</label>
+                <input
+                  id="input-athlete-id"
+                  type="text"
+                  class="text-input mono-num"
+                  placeholder="0 (tvůj účet) nebo např. i12345"
+                  autocomplete="off"
+                />
+              </div>
+
+              <div class="field">
+                <label for="input-api-key" class="field-label">INTERVALS.ICU API KLÍČ</label>
+                <div class="input-with-action">
+                  <input
+                    id="input-api-key"
+                    type="password"
+                    class="text-input mono-num"
+                    placeholder="Vlož svůj API klíč…"
+                    autocomplete="off"
+                    required
+                  />
+                  <button type="button" id="btn-toggle-key" class="input-action" aria-label="Zobrazit nebo skrýt API klíč">
+                    Zobrazit
+                  </button>
+                </div>
+              </div>
+
+              <details class="help-box">
+                <summary>Kde najdu API klíč a co když mám aktivity ze Stravy?</summary>
+                <ol>
+                  <li>Přihlas se na <strong>intervals.icu</strong> a otevři <strong>Settings</strong>.</li>
+                  <li>Sjeď dolů do sekce <strong>Developer Settings</strong> a vygeneruj API klíč.</li>
+                  <li>
+                    <strong>Tip ke Stravě:</strong> Intervals.icu API kvůli podmínkám Stravy nevrací aktivity importované ze Stravy. Pokud máš data ze Stravy, použij záložku <strong>Nahrát CSV</strong> (v Intervals.icu: <em>Activities → Options → Download CSV</em>).
+                  </li>
+                </ol>
+              </details>
+
+              <button type="submit" id="btn-load-api" class="btn btn--primary btn--full">
+                Načíst data a spustit Wrapped
+              </button>
+            </form>
+
+            <!-- TAB: CSV -->
+            <div id="panel-csv" class="tab-panel" data-panel="csv">
+              <div class="field">
+                <label for="input-csv-name" class="field-label">TVOJE JMÉNO NA KARTĚ (VOLITELNÉ)</label>
+                <input
+                  id="input-csv-name"
+                  type="text"
+                  class="text-input"
+                  placeholder="Např. Jan"
+                  autocomplete="off"
+                />
+              </div>
+
+              <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Nahrát CSV soubor z Intervals.icu">
+                <input id="input-csv-file" type="file" accept=".csv,text/csv" hidden />
+                <div class="dropzone__title">Přetáhni sem soubor <code>activities.csv</code></div>
+                <div class="dropzone__sub">nebo klikni a vyber soubor z počítače</div>
+                <div id="csv-file-status" class="dropzone__status mono-num"></div>
+              </div>
+
+              <p class="helper-note">
+                V Intervals.icu otevři <strong>Activities</strong> (seznam aktivit) → <strong>Options</strong> → <strong>Download CSV</strong>. Soubor se zpracuje pouze lokálně v tvém prohlížeči.
+              </p>
+
+              <button type="button" id="btn-load-csv" class="btn btn--primary btn--full" disabled>
+                Spustit Wrapped z CSV
+              </button>
+            </div>
+
+            <!-- TAB: DEMO -->
+            <div id="panel-demo" class="tab-panel" data-panel="demo">
+              <div class="demo-card">
+                <div class="demo-card__title">Ukázkový profil: Jan Novák</div>
+                <p class="demo-card__desc">
+                  Kompletní 365denní tréninkový rok multisportovce – silniční kolo, trenažér, běh, trail, plavání, síla i běžky, včetně křivky kondice CTL a rekordů.
+                </p>
+              </div>
+              <button type="button" id="btn-launch-demo" class="btn btn--primary btn--full">
+                Spustit Demo Wrapped
+              </button>
+            </div>
+
+            <div id="setup-error" class="alert-box" role="alert" hidden></div>
+          </div>
+        </section>
+      </main>
+
+      <!-- INTERACTIVE STORY PLAYER VIEW -->
+      <section id="story-view" class="story-view" hidden aria-label="Interaktivní prezentace Intervals Wrapped">
+        <div class="story-shell">
+          <button type="button" id="btn-prev-desktop" class="nav-arrow nav-arrow--prev" aria-label="Předchozí karta">
+            ←
+          </button>
+
+          <div id="story-stage" class="story-stage">
+            <div class="story-grain" aria-hidden="true"></div>
+
+            <!-- Top progress & controls -->
+            <header class="story-chrome">
+              <div id="story-progress" class="story-progress" role="tablist" aria-label="Průběh příběhu"></div>
+              <div class="story-topbar">
+                <div class="story-badge mono-num" id="story-counter">1 / 8</div>
+                <div class="story-actions">
+                  <button type="button" id="btn-autoplay" class="icon-btn" title="Pozastavit / spustit automatické přehrávání" aria-label="Automatické přehrávání">
+                    Pozastavit
+                  </button>
+                  <button type="button" id="btn-overview" class="icon-btn" title="Přehled všech karet" aria-label="Přehled všech karet">
+                    Přehled
+                  </button>
+                  <button type="button" id="btn-exit" class="icon-btn" title="Zavřít a vrátit se na začátek" aria-label="Zavřít">
+                    ✕
+                  </button>
+                </div>
+              </div>
+            </header>
+
+            <!-- Tap zones for mobile/mouse story navigation -->
+            <div class="tap-zone tap-zone--left" id="tap-left" aria-hidden="true"></div>
+            <div class="tap-zone tap-zone--right" id="tap-right" aria-hidden="true"></div>
+
+            <!-- Active slide content -->
+            <div id="slide-container" class="slide-container"></div>
+
+            <!-- Overview Drawer inside stage -->
+            <div id="overview-drawer" class="overview-drawer" hidden>
+              <div class="overview-drawer__head">
+                <span class="mono-num">PŘEHLED KARET</span>
+                <button type="button" id="btn-close-overview" class="icon-btn">Zavřít</button>
+              </div>
+              <div id="overview-list" class="overview-list"></div>
+            </div>
+          </div>
+
+          <button type="button" id="btn-next-desktop" class="nav-arrow nav-arrow--next" aria-label="Další karta">
+            →
+          </button>
+        </div>
+
+        <div id="story-toast" class="story-toast" hidden></div>
+      </section>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
