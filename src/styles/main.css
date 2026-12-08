@@ -310,29 +310,78 @@ input {
   color: var(--bone);
 }
 
-.help-box {
-  background: rgba(244, 241, 234, 0.04);
-  border-radius: var(--radius-sm);
-  padding: 12px 14px;
+.api-guide {
+  background: rgba(244, 241, 234, 0.045);
+  border: 1px solid rgba(244, 241, 234, 0.08);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
   margin-bottom: 18px;
   font-size: 0.84rem;
   color: var(--bone-muted);
 }
 
-.help-box summary {
-  cursor: pointer;
+.api-guide__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.api-guide__title {
+  font-weight: 700;
+  color: var(--bone);
+  font-size: 0.88rem;
+}
+
+.api-guide__link {
+  color: var(--lime);
+  text-decoration: none;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.api-guide__link:hover {
+  text-decoration: underline;
+}
+
+.api-guide__steps {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+
+.api-guide__steps li + li {
+  margin-top: 5px;
+}
+
+.api-guide__steps a {
+  color: var(--bone);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.api-guide__steps code {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  background: rgba(0, 0, 0, 0.35);
+  padding: 1px 5px;
+  border-radius: 4px;
   color: var(--bone);
 }
 
-.help-box ol {
-  margin: 10px 0 0;
-  padding-left: 18px;
-  line-height: 1.55;
+.api-guide__tip {
+  margin: 0;
+  padding-top: 9px;
+  border-top: 1px solid rgba(244, 241, 234, 0.08);
+  font-size: 0.79rem;
+  line-height: 1.45;
 }
 
-.help-box li + li {
-  margin-top: 6px;
+.api-guide__tip strong {
+  color: var(--bone);
 }
 
 /* Dropzone */
