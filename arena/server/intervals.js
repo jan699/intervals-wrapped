@@ -1,0 +1,248 @@
+import { classifySportLayer, formatIsoDate } from './analytics.js';
+
+const INTERVALS_BASE = 'https://intervals.icu/api/v1';
+
+function buildAuthHeader(apiKey) {
+  return `Basic ${Buffer.from(`API_KEY:${String(apiKey || '').trim()}`, 'utf8').toString('base64')}`;
+}
+
+async function fetchIntervalsJson(path, authHeader, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${INTERVALS_BASE}${path}`, {
+      method: 'GET',
+      headers: {
+        Authorization: authHeader,
+        Accept: 'application/json',
+        'User-Agent': 'IntervalsArena/1.0',
+      },
+      signal: controller.signal,
+    });
+
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        `Neplatný API klíč nebo Athlete ID (HTTP ${res.status}). Zkontroluj údaje v Intervals.icu → Settings → Developer Settings.`
+      );
+    }
+    if (res.status === 404) {
+      throw new Error(
+        'Účet nebyl nalezen (HTTP 404). Zkus zadat Athlete ID ve tvaru např. i12345 nebo ponech pole prázdné (použije se 0).'
+      );
+    }
+    if (!res.ok) {
+      throw new Error(`Intervals.icu API vrátilo chybu HTTP ${res.status}.`);
+    }
+
+    return await res.json();
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      throw new Error('Vypršel časový limit při připojování k Intervals.icu API.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function normalizeActivityRecord(raw) {
+  const date = String(raw.start_date_local || raw.start_date || raw.date || '').slice(0, 10);
+  const type = String(raw.type || 'Workout').trim();
+  const name = String(raw.name || type).trim();
+  return {
+    id: String(raw.id || `${date}-${type}-${Math.random().toString(36).slice(2, 7)}`),
+    date,
+    type,
+    name,
+    layer: classifySportLayer(type, name),
+    moving_time: Number(raw.moving_time ?? raw.elapsed_time ?? 0) || 0,
+    distance: Number(raw.distance ?? 0) || 0,
+    icu_training_load: Number(raw.icu_training_load ?? raw.training_load ?? raw.load ?? 0) || 0,
+    average_heartrate: Number(raw.average_heartrate ?? 0) || 0,
+  };
+}
+
+/**
+ * Fetches athlete profile, recent activities (default 365 days), and wellness (CTL/ATL)
+ * directly from Intervals.icu on the server.
+ */
+export async function syncAthleteFromIntervals({ athleteId, apiKey, lookbackDays = 365 }) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) {
+    throw new Error('Zadej prosím svůj Intervals.icu API klíč.');
+  }
+
+  const cleanId = String(athleteId || '').trim() || '0';
+  const authHeader = buildAuthHeader(cleanKey);
+
+  const now = new Date();
+  const oldestDate = new Date(now);
+  oldestDate.setDate(oldestDate.getDate() - lookbackDays);
+  const oldest = formatIsoDate(oldestDate);
+  const newest = formatIsoDate(now);
+  const rangeParams = `?oldest=${encodeURIComponent(oldest)}&newest=${encodeURIComponent(newest)}`;
+
+  const [athleteRes, activitiesRes, wellnessRes] = await Promise.allSettled([
+    fetchIntervalsJson(`/athlete/${encodeURIComponent(cleanId)}`, authHeader),
+    fetchIntervalsJson(`/athlete/${encodeURIComponent(cleanId)}/activities${rangeParams}`, authHeader),
+    fetchIntervalsJson(`/athlete/${encodeURIComponent(cleanId)}/wellness${rangeParams}`, authHeader),
+  ]);
+
+  if (activitiesRes.status === 'rejected') {
+    throw activitiesRes.reason;
+  }
+
+  const rawActivities = Array.isArray(activitiesRes.value) ? activitiesRes.value : [];
+  const validRaw = rawActivities.filter(
+    (a) =>
+      a &&
+      (Number(a.moving_time) > 0 ||
+        Number(a.elapsed_time) > 0 ||
+        Number(a.distance) > 0 ||
+        Number(a.icu_training_load) > 0)
+  );
+
+  const activities = validRaw.map(normalizeActivityRecord).filter((a) => /^\d{4}-\d{2}-\d{2}$/.test(a.date));
+
+  const wellness =
+    wellnessRes.status === 'fulfilled' && Array.isArray(wellnessRes.value)
+      ? wellnessRes.value
+          .filter((w) => w && (w.id || w.date))
+          .map((w) => ({
+            id: String(w.id || w.date).slice(0, 10),
+            ctl: Number(w.ctl || 0) || 0,
+            atl: Number(w.atl || 0) || 0,
+          }))
+      : [];
+
+  const profile = athleteRes.status === 'fulfilled' ? athleteRes.value : null;
+  const resolvedAthleteId = profile?.id ? String(profile.id) : cleanId;
+  const profileName = profile?.name ? String(profile.name).trim() : null;
+
+  return {
+    athleteId: resolvedAthleteId,
+    profileName,
+    activities,
+    wellness,
+    omittedStravaCount: Math.max(0, rawActivities.length - validRaw.length),
+  };
+}
+
+/**
+ * Lightweight RFC 4180 CSV parser for Intervals.icu activity exports
+ * (Activities → Options → Download CSV). Useful when workouts come from Strava.
+ */
+function parseCsvRows(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch !== '\r') {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+export function parseIntervalsCsv(csvText) {
+  const rows = parseCsvRows(String(csvText || '').trim());
+  if (rows.length < 2) {
+    throw new Error('CSV soubor neobsahuje žádné záznamy aktivit.');
+  }
+
+  const headers = rows[0].map((h) => String(h || '').trim().toLowerCase());
+  const col = (...candidates) => {
+    for (const c of candidates) {
+      const idx = headers.indexOf(c);
+      if (idx !== -1) return idx;
+    }
+    return -1;
+  };
+
+  const idxDate = col('start_date_local', 'start_date', 'date');
+  const idxType = col('type', 'sport');
+  const idxName = col('name', 'title');
+  const idxTime = col('moving_time', 'elapsed_time', 'duration');
+  const idxDist = col('distance');
+  const idxLoad = col('icu_training_load', 'training_load', 'load', 'tss');
+  const idxCtl = col('icu_ctl', 'ctl');
+  const idxAtl = col('icu_atl', 'atl');
+
+  if (idxDate === -1) {
+    throw new Error('CSV soubor neobsahuje sloupec s datem (start_date_local).');
+  }
+
+  const activities = [];
+  const wellnessMap = new Map();
+
+  for (let i = 1; i < rows.length; i += 1) {
+    const r = rows[i];
+    if (!r || r.length < 2) continue;
+    const rawDate = String(r[idxDate] || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) continue;
+
+    const movingTime = idxTime !== -1 ? Number(r[idxTime]) || 0 : 0;
+    const distance = idxDist !== -1 ? Number(r[idxDist]) || 0 : 0;
+    const load = idxLoad !== -1 ? Number(r[idxLoad]) || 0 : 0;
+    if (movingTime <= 0 && distance <= 0 && load <= 0) continue;
+
+    const type = idxType !== -1 ? r[idxType] : 'Workout';
+    const name = idxName !== -1 ? r[idxName] : type;
+
+    activities.push(
+      normalizeActivityRecord({
+        date: rawDate,
+        type,
+        name,
+        moving_time: movingTime,
+        distance,
+        icu_training_load: load,
+      })
+    );
+
+    if (idxCtl !== -1) {
+      const ctl = Number(r[idxCtl]);
+      const atl = idxAtl !== -1 ? Number(r[idxAtl]) || 0 : 0;
+      if (Number.isFinite(ctl) && ctl > 0) {
+        wellnessMap.set(rawDate, { id: rawDate, ctl, atl });
+      }
+    }
+  }
+
+  if (activities.length === 0) {
+    throw new Error('V CSV souboru nebyly nalezeny žádné platné tréninky.');
+  }
+
+  return {
+    activities,
+    wellness: [...wellnessMap.values()].sort((a, b) => a.id.localeCompare(b.id)),
+  };
+}

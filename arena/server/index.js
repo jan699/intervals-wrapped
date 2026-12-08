@@ -1,0 +1,270 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildRaceSnapshot, METRICS, SPORT_LAYERS } from './analytics.js';
+import { parseIntervalsCsv, syncAthleteFromIntervals } from './intervals.js';
+import { ArenaStore } from './store.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+};
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBytes = 6 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Požadavek je příliš velký (max 6 MB).'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new Error('Neplatný JSON v těle požadavku.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function serveStaticFile(reqPath, res) {
+  const cleanPath = reqPath === '/' ? '/index.html' : reqPath;
+  const resolved = path.resolve(PUBLIC_DIR, `.${cleanPath}`);
+
+  if (!resolved.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
+  fs.stat(resolved, (err, stat) => {
+    const fileToServe = !err && stat.isFile() ? resolved : path.join(PUBLIC_DIR, 'index.html');
+    const ext = path.extname(fileToServe).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300',
+    });
+    fs.createReadStream(fileToServe).pipe(res);
+  });
+}
+
+export function createArenaServer({ dataDir, syncFn = syncAthleteFromIntervals } = {}) {
+  const resolvedDataDir = dataDir || process.env.DATA_DIR || path.resolve(__dirname, '..', 'data');
+  const store = new ArenaStore(resolvedDataDir);
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const pathname = url.pathname;
+    const method = req.method || 'GET';
+
+    try {
+      // Health & metadata
+      if (method === 'GET' && pathname === '/api/health') {
+        return sendJson(res, 200, {
+          ok: true,
+          layers: SPORT_LAYERS,
+          metrics: METRICS,
+        });
+      }
+
+      // List rooms (demo + created rooms)
+      if (method === 'GET' && pathname === '/api/rooms') {
+        return sendJson(res, 200, { rooms: store.listRooms() });
+      }
+
+      // Create a new room
+      if (method === 'POST' && pathname === '/api/rooms') {
+        const body = await readJsonBody(req);
+        const room = store.createRoom({ name: body.name, code: body.code });
+        return sendJson(res, 201, {
+          room: {
+            code: room.code,
+            name: room.name,
+            createdAt: room.createdAt,
+            isDemo: false,
+            playerCount: 0,
+          },
+        });
+      }
+
+      // Match /api/rooms/:code/...
+      const roomMatch = /^\/api\/rooms\/([^/]+)(?:\/(.*))?$/.exec(pathname);
+      if (roomMatch) {
+        const roomCode = decodeURIComponent(roomMatch[1]);
+        const subRoute = roomMatch[2] || '';
+
+        // GET /api/rooms/:code/race?layer=water&metric=load&period=30d
+        if (method === 'GET' && (subRoute === '' || subRoute === 'race')) {
+          const room = store.getRoom(roomCode);
+          if (!room) {
+            return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
+          }
+          const snapshot = buildRaceSnapshot(room, {
+            layer: url.searchParams.get('layer') || 'water',
+            metric: url.searchParams.get('metric') || 'load',
+            period: url.searchParams.get('period') || '30d',
+          });
+          return sendJson(res, 200, snapshot);
+        }
+
+        // POST /api/rooms/:code/join (Intervals.icu API or CSV)
+        if (method === 'POST' && subRoute === 'join') {
+          const room = store.getRoom(roomCode);
+          if (!room) {
+            return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
+          }
+
+          const body = await readJsonBody(req);
+          const mode = body.mode === 'csv' ? 'csv' : 'api';
+
+          if (mode === 'csv') {
+            const parsed = parseIntervalsCsv(body.csvText);
+            const { player, playerToken } = store.upsertPlayer(room.code, {
+              name: body.name,
+              capNumber: body.capNumber,
+              color: body.color,
+              source: 'csv',
+              playerToken: body.playerToken,
+              activities: parsed.activities,
+              wellness: parsed.wellness,
+            });
+            return sendJson(res, 201, {
+              player: {
+                id: player.id,
+                name: player.name,
+                capNumber: player.capNumber,
+                color: player.color,
+                activityCount: player.activities.length,
+                omittedStravaCount: 0,
+              },
+              playerToken,
+            });
+          }
+
+          // Intervals.icu API mode
+          const synced = await syncFn({
+            athleteId: body.athleteId,
+            apiKey: body.apiKey,
+          });
+
+          const displayName = String(body.name || '').trim() || synced.profileName || 'Kanoepolista';
+          const { player, playerToken } = store.upsertPlayer(room.code, {
+            name: displayName,
+            capNumber: body.capNumber,
+            color: body.color,
+            athleteId: synced.athleteId,
+            apiKey: body.apiKey,
+            source: 'api',
+            playerToken: body.playerToken,
+            activities: synced.activities,
+            wellness: synced.wellness,
+            omittedStravaCount: synced.omittedStravaCount,
+          });
+
+          return sendJson(res, 201, {
+            player: {
+              id: player.id,
+              name: player.name,
+              capNumber: player.capNumber,
+              color: player.color,
+              activityCount: player.activities.length,
+              omittedStravaCount: player.omittedStravaCount,
+            },
+            playerToken,
+          });
+        }
+
+        // POST /api/rooms/:code/sync (refresh all API-connected players in room)
+        if (method === 'POST' && subRoute === 'sync') {
+          const room = store.getRoom(roomCode);
+          if (!room) {
+            return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
+          }
+
+          const results = [];
+          for (const player of room.players) {
+            if (player.source !== 'api' || !player.encryptedApiKey) continue;
+            try {
+              const apiKey = store.getPlayerApiKey(player);
+              const synced = await syncFn({
+                athleteId: player.athleteId || '0',
+                apiKey,
+              });
+              store.updatePlayerSyncData(room.code, player.id, synced);
+              results.push({ id: player.id, name: player.name, status: 'ok', count: synced.activities.length });
+            } catch (err) {
+              results.push({ id: player.id, name: player.name, status: 'error', error: err.message });
+            }
+          }
+
+          return sendJson(res, 200, {
+            syncedCount: results.filter((r) => r.status === 'ok').length,
+            results,
+          });
+        }
+
+        // DELETE /api/rooms/:code/players/:playerId
+        const deleteMatch = /^players\/([^/]+)$/.exec(subRoute);
+        if (method === 'DELETE' && deleteMatch) {
+          const playerId = decodeURIComponent(deleteMatch[1]);
+          const token = req.headers['x-player-token'] || url.searchParams.get('token') || '';
+          store.removePlayer(roomCode, playerId, String(token));
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
+      if (pathname.startsWith('/api/')) {
+        return sendJson(res, 404, { error: 'API endpoint nebyl nalezen.' });
+      }
+
+      serveStaticFile(pathname, res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Neočekávaná chyba serveru.';
+      const status = /nenalezen|neplatn|zadej|existuje|oprávnění|příliš velký|chybí/i.test(msg) ? 400 : 500;
+      sendJson(res, status, { error: msg });
+    }
+  });
+
+  return { server, store };
+}
+
+// Start server if invoked directly
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const port = Number(process.env.PORT || 4200);
+  const { server } = createArenaServer();
+  server.listen(port, '0.0.0.0', () => {
+    console.log(`Intervals Arena běží na http://localhost:${port}`);
+  });
+}

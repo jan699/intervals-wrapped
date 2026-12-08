@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: intervals-arena
+    runtime: node
+    rootDir: arena
+    plan: free
+    buildCommand: ""
+    startCommand: node server/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /opt/render/project/src/data

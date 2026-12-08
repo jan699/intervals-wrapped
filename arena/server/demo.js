@@ -1,0 +1,216 @@
+import { classifySportLayer, formatIsoDate } from './analytics.js';
+
+/**
+ * Deterministic PRNG (Mulberry32) so the demo room is realistic, lively,
+ * and consistent across restarts while anchored to today's date.
+ */
+function mulberry32(seed) {
+  let t = seed >>> 0;
+  return function next() {
+    t += 0x6d2b79f5;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const DEMO_SQUAD = [
+  {
+    id: 'demo-jakub',
+    name: 'Jakub "Kapitán"',
+    capNumber: '7',
+    color: '#0EA5E9',
+    seed: 101,
+    // Strong on water & canoe polo, steady strength
+    waterRate: 0.48,
+    cyclingRate: 0.16,
+    strengthRate: 0.24,
+    runRate: 0.08,
+    intensityBias: 1.08,
+    surgePhase: 0.2,
+  },
+  {
+    id: 'demo-tereza',
+    name: 'Tereza N.',
+    capNumber: '4',
+    color: '#FF5A36',
+    seed: 202,
+    // Huge late-month water + cycling engine (creates exciting overtakes!)
+    waterRate: 0.42,
+    cyclingRate: 0.34,
+    strengthRate: 0.18,
+    runRate: 0.12,
+    intensityBias: 1.05,
+    surgePhase: 0.72,
+  },
+  {
+    id: 'demo-ondrej',
+    name: 'Ondřej K.',
+    capNumber: '11',
+    color: '#F59E0B',
+    seed: 303,
+    // Gym monster & explosive canoe polo sprinter
+    waterRate: 0.36,
+    cyclingRate: 0.12,
+    strengthRate: 0.44,
+    runRate: 0.06,
+    intensityBias: 1.02,
+    surgePhase: 0.45,
+  },
+  {
+    id: 'demo-klara',
+    name: 'Klára B.',
+    capNumber: '9',
+    color: '#10B981',
+    seed: 404,
+    // Endurance machine: kayaking + road cycling + running
+    waterRate: 0.40,
+    cyclingRate: 0.30,
+    strengthRate: 0.20,
+    runRate: 0.16,
+    intensityBias: 0.98,
+    surgePhase: 0.58,
+  },
+  {
+    id: 'demo-matej',
+    name: 'Matěj S.',
+    capNumber: '2',
+    color: '#EC4899',
+    seed: 505,
+    // Consistent paddler with strong weekend blocks
+    waterRate: 0.44,
+    cyclingRate: 0.20,
+    strengthRate: 0.26,
+    runRate: 0.07,
+    intensityBias: 0.92,
+    surgePhase: 0.35,
+  },
+  {
+    id: 'demo-filip',
+    name: 'Filip V.',
+    capNumber: '15',
+    color: '#38BDF8',
+    seed: 606,
+    // Zwift & gravel specialist who also plays polo
+    waterRate: 0.28,
+    cyclingRate: 0.42,
+    strengthRate: 0.18,
+    runRate: 0.10,
+    intensityBias: 0.96,
+    surgePhase: 0.85,
+  },
+];
+
+const WATER_WORKOUTS = [
+  { type: 'CanoePolo', name: 'Kanoepolo – týmový trénink & hra', minMin: 75, maxMin: 110, kmPerHr: 5.8, loadPerHr: 64 },
+  { type: 'Kayaking', name: 'Kajak sprinty 8×200 m + obraty', minMin: 55, maxMin: 80, kmPerHr: 7.4, loadPerHr: 74 },
+  { type: 'Kayaking', name: 'Vytrvalostní pádlování po řece', minMin: 60, maxMin: 95, kmPerHr: 8.1, loadPerHr: 58 },
+  { type: 'CanoePolo', name: 'Střelba na bránu & obranné bloky', minMin: 65, maxMin: 90, kmPerHr: 4.9, loadPerHr: 60 },
+];
+
+const CYCLING_WORKOUTS = [
+  { type: 'Ride', name: 'Silniční vyjížďka – vytrvalost Z2', minMin: 75, maxMin: 145, kmPerHr: 29.5, loadPerHr: 56 },
+  { type: 'VirtualRide', name: 'Zwift – Sweet Spot intervaly', minMin: 50, maxMin: 75, kmPerHr: 33.0, loadPerHr: 78 },
+  { type: 'GravelRide', name: 'Gravel okruh kolem řeky', minMin: 65, maxMin: 115, kmPerHr: 23.5, loadPerHr: 62 },
+];
+
+const STRENGTH_WORKOUTS = [
+  { type: 'WeightTraining', name: 'Síla horní poloviny & přítahy', minMin: 50, maxMin: 75, kmPerHr: 0, loadPerHr: 54 },
+  { type: 'Crossfit', name: 'Výbušný kruhák pro kanoepolo', minMin: 45, maxMin: 65, kmPerHr: 0, loadPerHr: 70 },
+  { type: 'Workout', name: 'Core, rotace trupu & mobilita ramen', minMin: 35, maxMin: 55, kmPerHr: 0, loadPerHr: 42 },
+];
+
+const RUN_WORKOUTS = [
+  { type: 'Run', name: 'Tempový běh podél vody', minMin: 35, maxMin: 55, kmPerHr: 11.2, loadPerHr: 68 },
+  { type: 'TrailRun', name: 'Lesní výběh na kondici', minMin: 45, maxMin: 70, kmPerHr: 9.8, loadPerHr: 64 },
+];
+
+export function createDemoRoom(referenceDate = new Date()) {
+  const days = 95;
+  const end = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+
+  const players = DEMO_SQUAD.map((spec) => {
+    const rand = mulberry32(spec.seed);
+    const activities = [];
+    const wellness = [];
+    let ctl = 38 + rand() * 14;
+    let atl = ctl;
+
+    for (let offset = days; offset >= 0; offset -= 1) {
+      const d = new Date(end);
+      d.setDate(d.getDate() - offset);
+      const dateStr = formatIsoDate(d);
+      const progressRatio = (days - offset) / days;
+      // Gentle sinusoidal training block wave so players overtake each other naturally
+      const wave = 0.78 + 0.44 * Math.sin((progressRatio + spec.surgePhase) * Math.PI * 2.4);
+
+      let dailyLoad = 0;
+
+      const maybeAdd = (rate, list) => {
+        if (rand() < rate * wave) {
+          const tpl = list[Math.floor(rand() * list.length)];
+          const mins = tpl.minMin + rand() * (tpl.maxMin - tpl.minMin);
+          const hours = mins / 60;
+          const load = Math.round(hours * tpl.loadPerHr * spec.intensityBias * (0.88 + rand() * 0.24));
+          const distance = Math.round(hours * tpl.kmPerHr * 1000 * (0.9 + rand() * 0.2));
+          dailyLoad += load;
+
+          activities.push({
+            id: `${spec.id}-${dateStr}-${tpl.type}-${activities.length}`,
+            date: dateStr,
+            type: tpl.type,
+            name: tpl.name,
+            layer: classifySportLayer(tpl.type, tpl.name),
+            moving_time: Math.round(mins * 60),
+            distance,
+            icu_training_load: load,
+            average_heartrate: Math.round(132 + rand() * 32),
+          });
+        }
+      };
+
+      maybeAdd(spec.waterRate, WATER_WORKOUTS);
+      maybeAdd(spec.cyclingRate, CYCLING_WORKOUTS);
+      maybeAdd(spec.strengthRate, STRENGTH_WORKOUTS);
+      maybeAdd(spec.runRate, RUN_WORKOUTS);
+
+      // Exponentially weighted moving averages (standard Banister CTL=42d, ATL=7d)
+      ctl = ctl + (dailyLoad - ctl) / 42;
+      atl = atl + (dailyLoad - atl) / 7;
+      wellness.push({
+        id: dateStr,
+        ctl: Math.round(ctl * 10) / 10,
+        atl: Math.round(atl * 10) / 10,
+      });
+    }
+
+    return {
+      id: spec.id,
+      name: spec.name,
+      capNumber: spec.capNumber,
+      color: spec.color,
+      athleteId: null,
+      encryptedApiKey: null,
+      playerToken: null,
+      source: 'demo',
+      isDemo: true,
+      joinedAt: new Date(end.getTime() - 86400000 * 30).toISOString(),
+      lastSyncedAt: new Date().toISOString(),
+      omittedStravaCount: 0,
+      activities,
+      wellness,
+    };
+  });
+
+  return {
+    code: 'DEMO-POLO',
+    name: 'Kanoepolo Squad Praha (Demo)',
+    createdAt: new Date().toISOString(),
+    isDemo: true,
+    players,
+  };
+}
