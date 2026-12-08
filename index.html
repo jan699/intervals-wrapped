@@ -122,16 +122,34 @@
                 </div>
               </div>
 
-              <details class="help-box">
-                <summary>Kde najdu API klíč a co když mám aktivity ze Stravy?</summary>
-                <ol>
-                  <li>Přihlas se na <strong>intervals.icu</strong> a otevři <strong>Settings</strong>.</li>
-                  <li>Sjeď dolů do sekce <strong>Developer Settings</strong> a vygeneruj API klíč.</li>
+              <div class="api-guide" aria-label="Návod jak získat Intervals.icu API klíč">
+                <div class="api-guide__head">
+                  <span class="api-guide__title">Kde získám Intervals.icu API klíč?</span>
+                  <a
+                    href="https://intervals.icu/settings"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="api-guide__link"
+                  >
+                    Otevřít Settings ↗
+                  </a>
+                </div>
+                <ol class="api-guide__steps">
                   <li>
-                    <strong>Tip ke Stravě:</strong> Intervals.icu API kvůli podmínkám Stravy nevrací aktivity importované ze Stravy. Pokud máš data ze Stravy, použij záložku <strong>Nahrát CSV</strong> (v Intervals.icu: <em>Activities → Options → Download CSV</em>).
+                    Přihlas se na
+                    <a href="https://intervals.icu/settings" target="_blank" rel="noopener noreferrer">intervals.icu/settings</a>.
+                  </li>
+                  <li>
+                    Sjeď úplně dolů do sekce <strong>Developer Settings</strong>.
+                  </li>
+                  <li>
+                    U položky <strong>API Key</strong> klikni na <strong>View</strong> (nebo <strong>Generate</strong>) a klíč zkopíruj výše. Hned vedle najdeš i své <strong>ID</strong> (např. <code>i12345</code>), ale pole Athlete ID můžeš klidně nechat prázdné.
                   </li>
                 </ol>
-              </details>
+                <p class="api-guide__tip">
+                  <strong>Máš data ze Stravy?</strong> Intervals.icu API je kvůli podmínkám Stravy nesmí vracet. V tom případě použij záložku <strong>Nahrát CSV</strong> (<em>Activities → Options → Download CSV</em>).
+                </p>
+              </div>
 
               <button type="submit" id="btn-load-api" class="btn btn--primary btn--full">
                 Načíst data a spustit Wrapped
