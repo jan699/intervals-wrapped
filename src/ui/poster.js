@@ -145,16 +145,28 @@ export function renderWrappedPosterCanvas(wrapped, themeKey = 'carbon') {
   const cardW = (innerW - gap) / 2;
   const cardH = 196;
 
+  const showWaterCard =
+    wrapped.isWaterFocused || (wrapped.water?.sessions > 0 && wrapped.totals.elevationM < 5000);
+
   const metrics = [
+    showWaterCard
+      ? {
+          label: 'NA VODĚ (KAJAK)',
+          value: `${fmtInt(wrapped.water.hours)} h`,
+          sub: `${wrapped.water.sessions} tréninků (${wrapped.water.sharePct} % roku)`,
+        }
+      : {
+          label: 'NASTOUPÁNO',
+          value: `${fmtInt(wrapped.totals.elevationM)} m`,
+          sub: `${fmtDec1(wrapped.equivalents.snezkaCount)}× na Sněžku`,
+        },
     {
       label: 'VZDÁLENOST',
       value: `${fmtInt(wrapped.totals.distanceKm)} km`,
-      sub: `${fmtDec1(wrapped.equivalents.marathons)} maratonů`,
-    },
-    {
-      label: 'NASTOUPÁNO',
-      value: `${fmtInt(wrapped.totals.elevationM)} m`,
-      sub: `${fmtDec1(wrapped.equivalents.snezkaCount)}× na Sněžku`,
+      sub:
+        showWaterCard && wrapped.water.distanceKm >= 20
+          ? `${fmtInt(wrapped.water.distanceKm)} km na vodě`
+          : `${fmtDec1(wrapped.equivalents.marathons)} maratonů`,
     },
     {
       label: 'TRÉNINKOVÁ ZÁTĚŽ',

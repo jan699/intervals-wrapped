@@ -1,7 +1,7 @@
 /**
- * Deterministic realistic 365-day demo dataset for a Czech multisport endurance athlete.
- * Includes cycling, gravel, trail/road running, swimming, strength training, and cross-country skiing,
- * with realistic seasonal progression, CTL/ATL fitness curve, power/HR, and memorable Czech routes.
+ * Deterministic realistic 365-day demo dataset for a Czech canoe polo player.
+ * Primary sport: Kayak / Canoe Polo (water sessions, sprints, pool winter sessions, tournaments),
+ * complemented by running, strength training, cycling, climbing/bouldering, and yoga/mobility.
  */
 
 function createRng(seed) {
@@ -20,60 +20,60 @@ function formatDateYmd(date) {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
-const RIDE_NAMES = [
-  'Ranní švih přes Křivoklátsko',
-  'Brdské hřebeny – vytrvalost',
-  'Tempo intervaly 3×15 min',
-  'Krkonošská klasika přes Špindl',
-  'Jizerské stoupání & káva',
-  'VO2max kopce u Berounky',
-  'Víkendová stovka na Karlštejn',
-  'Gravel podél Sázavy',
-  'Z2 základ po práci',
-  'Beskydský okruh – Pustevny',
+const KAYAK_OUTDOOR_NAMES = [
+  'Kanoepolo trénink – hra & obrátky',
+  'Kajak – sprinty 10×50 m + míč',
+  'Trénink na vodě – přihrávky & střelba',
+  'Kajak vytrvalost po Vltavě',
+  'Kanoepolo – taktika & přesilovky',
+  'Kajak – rychlé starty a eskymáky',
+  'Sparingový zápas na rybníku',
+  'Večerní pádlování – technika záběru',
 ];
 
-const VIRTUAL_RIDE_NAMES = [
-  'Zwift – Sweet Spot 2×20',
-  'Trenažér – zimní Z2 základ',
-  'Zwift Race – Watopia Flat',
-  'Trenažér – kadence & práh',
+const KAYAK_WINTER_NAMES = [
+  'Kanoepolo bazén – sprinty a hra',
+  'Zimní bazén – eskymáky & obratnost',
+  'Bazén Podolí – kanoepolo zápas',
+  'Kajak trenažér (ergometr) – intervaly',
 ];
 
 const RUN_NAMES = [
-  'Ranní klus v Prokopském údolí',
-  'Fartlek podél Vltavy',
-  'Tempový běh 10 km',
-  'Regenerační výklus po kole',
-  'Dráha – 6×1000 m',
-];
-
-const TRAIL_NAMES = [
-  'Trail přes Ještědský hřeben',
-  'Šumavský výběh na Boubín',
-  'Krkonošský trail – Sněžka',
-  'Horský běh Brdy',
-];
-
-const SWIM_NAMES = [
-  'Bazén Podolí – technika + 400ky',
-  'Ranní plavání 2500 m',
-  'Otevřená voda – Slapy',
+  'Ranní klus v parku',
+  'Tempový běh 8 km',
+  'Fartlek – rychlost do zápasů',
+  'Vyklusání po turnaji',
+  'Výběh na kopec – 45 min',
 ];
 
 const STRENGTH_NAMES = [
-  'Core & silový základ',
-  'Nohy + mobilita (posilovna)',
-  'Kruhový trénink pro vytrvalce',
+  'Síla – vršek, záda & core',
+  'Posilovna – výbušnost pádla',
+  'Silový základ + shyby & tlaky',
+  'Kruhový trénink pro kanoepolo',
 ];
 
-const SKI_NAMES = [
-  'Jizerská magistrála – skate',
-  'Bedřichov – 30 km klasika',
+const RIDE_NAMES = [
+  'Vytrvalostní švih na kole',
+  'Odpolední kolo po práci',
+  'Víkendová projížďka na gravelu',
+  'Z2 regenerační jízda',
+];
+
+const CLIMB_NAMES = [
+  'Bouldering – síla prstů a předloktí',
+  'Lezení na stěně – vytrvalost úchopu',
+  'Boulder session s týmem',
+];
+
+const YOGA_NAMES = [
+  'Jóga – ramena & hrudní páteř',
+  'Mobilita a protažení po vodě',
+  'Večerní regenerační jóga',
 ];
 
 export function generateDemoDataset(referenceDate = new Date()) {
-  const rng = createRng(20261208);
+  const rng = createRng(20261209);
   const end = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate());
   const start = new Date(end);
   start.setDate(start.getDate() - 364);
@@ -81,9 +81,8 @@ export function generateDemoDataset(referenceDate = new Date()) {
   const activities = [];
   const wellness = [];
 
-  let ctl = 48;
-  let atl = 44;
-  let ftp = 268;
+  let ctl = 44;
+  let atl = 42;
   let actCounter = 1;
 
   for (let d = 0; d < 365; d++) {
@@ -93,154 +92,130 @@ export function generateDemoDataset(referenceDate = new Date()) {
     const month = cur.getMonth(); // 0-11
     const dow = cur.getDay(); // 0 Sun .. 6 Sat
     const isWeekend = dow === 0 || dow === 6;
+    const isWinter = month === 0 || month === 1 || month === 10 || month === 11;
 
-    // Seasonal training volume factor (peaks in May-August)
-    const seasonFactor = 0.72 + 0.45 * Math.sin(((month - 1.5) / 12) * Math.PI * 2);
-    const trainProb = isWeekend ? 0.84 : 0.62;
-
-    // Slowly build FTP through spring/summer
-    if (month >= 3 && month <= 7 && d % 28 === 0) {
-      ftp = Math.min(298, ftp + 4);
-    }
-
+    const trainProb = isWeekend ? 0.78 : 0.64;
     let dailyLoad = 0;
 
-    // Inject signature memorable epic days
-    const isEpicRide = d === 212;
-    const isEpicTrail = d === 258;
-    const shouldTrain = isEpicRide || isEpicTrail || rng() < trainProb;
+    // Signature memorable days for a canoe polo player
+    const isTournamentDay = d === 198;
+    const isLongPaddleDay = d === 240;
+    const shouldTrain = isTournamentDay || isLongPaddleDay || rng() < trainProb;
 
     if (shouldTrain) {
       const pick = rng();
-      let type = 'Ride';
+      let type = 'Kayaking';
       let name = '';
-      let movingTime = 3600;
-      let distance = 30000;
-      let elevation = 300;
-      let load = 60;
-      let avgHr = 142;
-      let maxHr = 168;
-      let avgWatts = null;
-      let npWatts = null;
-      let calories = 700;
-      let hour = isWeekend ? 8 + Math.floor(rng() * 3) : rng() < 0.46 ? 6 + Math.floor(rng() * 2) : 17 + Math.floor(rng() * 2);
+      let movingTime = 4200;
+      let distance = 6500;
+      let elevation = 0;
+      let load = 72;
+      let avgHr = 148;
+      let maxHr = 182;
+      let calories = 680;
+      let hour = isWeekend
+        ? 9 + Math.floor(rng() * 4)
+        : rng() < 0.28
+          ? 7 + Math.floor(rng() * 2)
+          : 17 + Math.floor(rng() * 3);
 
-      if (isEpicRide) {
-        type = 'Ride';
-        name = 'Královská etapa – Krušné hory & Klínovec';
-        movingTime = 6 * 3600 + 18 * 60;
-        distance = 178400;
-        elevation = 3140;
-        load = 294;
-        avgHr = 149;
-        maxHr = 183;
-        avgWatts = 216;
-        npWatts = 244;
-        calories = 4680;
-        hour = 7;
-      } else if (isEpicTrail) {
-        type = 'TrailRun';
-        name = 'Krkonošský horský maraton (trénink)';
-        movingTime = 4 * 3600 + 12 * 60;
-        distance = 38200;
-        elevation = 1680;
-        load = 238;
-        avgHr = 156;
-        maxHr = 186;
-        calories = 2950;
-        hour = 7;
-      } else if ((month === 0 || month === 1 || month === 11) && pick < 0.22) {
-        // Winter: cross-country ski or indoor trainer
-        if (isWeekend && rng() < 0.55) {
-          type = 'NordicSki';
-          name = SKI_NAMES[Math.floor(rng() * SKI_NAMES.length)];
-          movingTime = Math.round((5400 + rng() * 4800));
-          distance = Math.round(movingTime * (3.6 + rng() * 0.9));
-          elevation = Math.round(320 + rng() * 480);
-          load = Math.round((movingTime / 3600) * (58 + rng() * 20));
-          avgHr = Math.round(145 + rng() * 14);
-          maxHr = avgHr + Math.round(16 + rng() * 14);
-          calories = Math.round((movingTime / 3600) * 760);
-        } else {
-          type = 'VirtualRide';
-          name = VIRTUAL_RIDE_NAMES[Math.floor(rng() * VIRTUAL_RIDE_NAMES.length)];
-          movingTime = Math.round(3000 + rng() * 3000);
-          distance = Math.round(movingTime * (8.5 + rng() * 1.5));
-          elevation = Math.round(250 + rng() * 450);
-          avgWatts = Math.round(ftp * (0.72 + rng() * 0.16));
-          npWatts = Math.round(avgWatts * (1.03 + rng() * 0.06));
-          load = Math.round((movingTime / 3600) * Math.pow(npWatts / ftp, 2) * 100);
-          avgHr = Math.round(140 + rng() * 18);
-          maxHr = avgHr + Math.round(14 + rng() * 16);
-          calories = Math.round(avgWatts * (movingTime / 1000) * 3.6);
-        }
-      } else if (pick < 0.44) {
-        // Outdoor Ride
-        type = 'Ride';
-        name = RIDE_NAMES[Math.floor(rng() * RIDE_NAMES.length)];
-        const baseHours = isWeekend ? 2.4 + rng() * 2.5 : 1.1 + rng() * 1.1;
-        movingTime = Math.round(baseHours * 3600 * Math.max(0.75, seasonFactor));
-        const speedMs = 7.4 + rng() * 2.0; // 26.6 - 33.8 km/h
-        distance = Math.round(movingTime * speedMs);
-        elevation = Math.round((distance / 1000) * (10 + rng() * 11));
-        avgWatts = Math.round(ftp * (0.66 + rng() * 0.17));
-        npWatts = Math.round(avgWatts * (1.06 + rng() * 0.07));
-        load = Math.round((movingTime / 3600) * Math.pow(npWatts / ftp, 2) * 100);
-        avgHr = Math.round(136 + rng() * 19);
-        maxHr = avgHr + Math.round(18 + rng() * 18);
-        calories = Math.round(avgWatts * (movingTime / 1000) * 3.6);
-      } else if (pick < 0.68) {
-        // Road Run
-        type = 'Run';
-        name = RUN_NAMES[Math.floor(rng() * RUN_NAMES.length)];
-        movingTime = Math.round((2100 + rng() * 2700) * (isWeekend ? 1.2 : 1));
-        const paceMs = 3.1 + rng() * 0.55; // ~4:35 - 5:22 /km
-        distance = Math.round(movingTime * paceMs);
-        elevation = Math.round(50 + rng() * 180);
-        load = Math.round((movingTime / 3600) * (64 + rng() * 24));
-        avgHr = Math.round(146 + rng() * 18);
-        maxHr = avgHr + Math.round(14 + rng() * 16);
-        calories = Math.round((distance / 1000) * 69);
-      } else if (pick < 0.79) {
-        // Trail Run
-        type = 'TrailRun';
-        name = TRAIL_NAMES[Math.floor(rng() * TRAIL_NAMES.length)];
-        movingTime = Math.round((3400 + rng() * 4400) * (isWeekend ? 1.15 : 0.9));
-        const paceMs = 2.45 + rng() * 0.45;
-        distance = Math.round(movingTime * paceMs);
-        elevation = Math.round((distance / 1000) * (28 + rng() * 22));
-        load = Math.round((movingTime / 3600) * (72 + rng() * 22));
-        avgHr = Math.round(150 + rng() * 14);
-        maxHr = avgHr + Math.round(15 + rng() * 16);
-        calories = Math.round((distance / 1000) * 78);
-      } else if (pick < 0.9) {
-        // Swimming
-        type = 'Swim';
-        name = SWIM_NAMES[Math.floor(rng() * SWIM_NAMES.length)];
-        movingTime = Math.round(2200 + rng() * 1400);
-        distance = Math.round(1800 + rng() * 1400);
+      if (isTournamentDay) {
+        type = 'Kayaking';
+        name = 'Turnaj Českého poháru v kanoepolu (5 zápasů)';
+        movingTime = 3 * 3600 + 45 * 60;
+        distance = 14800;
         elevation = 0;
-        load = Math.round((movingTime / 3600) * (52 + rng() * 18));
-        avgHr = Math.round(132 + rng() * 14);
-        maxHr = avgHr + Math.round(14 + rng() * 12);
-        calories = Math.round((movingTime / 3600) * 580);
-      } else {
-        // Strength
+        load = 218;
+        avgHr = 158;
+        maxHr = 191;
+        calories = 2480;
+        hour = 9;
+      } else if (isLongPaddleDay) {
+        type = 'Kayaking';
+        name = 'Dlouhé pádlování – Vltava vytrvalost';
+        movingTime = 2 * 3600 + 50 * 60;
+        distance = 24600;
+        elevation = 0;
+        load = 164;
+        avgHr = 144;
+        maxHr = 171;
+        calories = 1820;
+        hour = 8;
+      } else if (pick < 0.44) {
+        // Kayak / Canoe Polo (44% of sessions)
+        type = 'Kayaking';
+        const poolSession = isWinter && rng() < 0.75;
+        name = poolSession
+          ? KAYAK_WINTER_NAMES[Math.floor(rng() * KAYAK_WINTER_NAMES.length)]
+          : KAYAK_OUTDOOR_NAMES[Math.floor(rng() * KAYAK_OUTDOOR_NAMES.length)];
+        movingTime = Math.round((poolSession ? 3300 : 4200) + rng() * 2700);
+        // Pool sessions often have no GPS distance; outdoor paddle has 4–12 km
+        distance = poolSession ? 0 : Math.round(4200 + rng() * 7800);
+        elevation = 0;
+        const isHard = rng() < 0.42;
+        avgHr = Math.round((isHard ? 152 : 138) + rng() * 14);
+        maxHr = Math.min(194, avgHr + Math.round(18 + rng() * 18));
+        load = Math.round((movingTime / 3600) * (isHard ? 74 + rng() * 24 : 52 + rng() * 18));
+        calories = Math.round((movingTime / 3600) * (isHard ? 690 : 540));
+      } else if (pick < 0.62) {
+        // Strength Training (18%)
         type = 'WeightTraining';
         name = STRENGTH_NAMES[Math.floor(rng() * STRENGTH_NAMES.length)];
-        movingTime = Math.round(2400 + rng() * 1500);
+        movingTime = Math.round(3000 + rng() * 1800);
         distance = 0;
         elevation = 0;
-        load = Math.round(26 + rng() * 22);
-        avgHr = Math.round(112 + rng() * 16);
-        maxHr = avgHr + Math.round(20 + rng() * 15);
-        calories = Math.round((movingTime / 3600) * 390);
+        avgHr = Math.round(118 + rng() * 16);
+        maxHr = avgHr + Math.round(22 + rng() * 18);
+        load = Math.round(34 + rng() * 28);
+        calories = Math.round((movingTime / 3600) * 430);
+      } else if (pick < 0.77) {
+        // Running (15%)
+        type = 'Run';
+        name = RUN_NAMES[Math.floor(rng() * RUN_NAMES.length)];
+        movingTime = Math.round(2100 + rng() * 2400);
+        distance = Math.round(movingTime * (2.95 + rng() * 0.55));
+        elevation = Math.round(35 + rng() * 140);
+        avgHr = Math.round(146 + rng() * 18);
+        maxHr = avgHr + Math.round(14 + rng() * 16);
+        load = Math.round((movingTime / 3600) * (64 + rng() * 22));
+        calories = Math.round((distance / 1000) * 68);
+      } else if (pick < 0.87) {
+        // Cycling (10%)
+        type = 'Ride';
+        name = RIDE_NAMES[Math.floor(rng() * RIDE_NAMES.length)];
+        movingTime = Math.round((3600 + rng() * 4800) * (isWeekend ? 1.25 : 0.9));
+        distance = Math.round(movingTime * (7.2 + rng() * 1.6));
+        elevation = Math.round((distance / 1000) * (8 + rng() * 9));
+        avgHr = Math.round(134 + rng() * 18);
+        maxHr = avgHr + Math.round(18 + rng() * 16);
+        load = Math.round((movingTime / 3600) * (54 + rng() * 20));
+        calories = Math.round((movingTime / 3600) * 620);
+      } else if (pick < 0.94) {
+        // Climbing / Bouldering (7%)
+        type = 'RockClimbing';
+        name = CLIMB_NAMES[Math.floor(rng() * CLIMB_NAMES.length)];
+        movingTime = Math.round(4200 + rng() * 2700);
+        distance = 0;
+        elevation = 0;
+        avgHr = Math.round(116 + rng() * 16);
+        maxHr = avgHr + Math.round(24 + rng() * 16);
+        load = Math.round(38 + rng() * 26);
+        calories = Math.round((movingTime / 3600) * 440);
+      } else {
+        // Yoga & Mobility (6%)
+        type = 'Yoga';
+        name = YOGA_NAMES[Math.floor(rng() * YOGA_NAMES.length)];
+        movingTime = Math.round(1800 + rng() * 1500);
+        distance = 0;
+        elevation = 0;
+        avgHr = Math.round(92 + rng() * 14);
+        maxHr = avgHr + Math.round(12 + rng() * 10);
+        load = Math.round(14 + rng() * 12);
+        calories = Math.round((movingTime / 3600) * 210);
       }
 
       const minute = Math.floor(rng() * 60);
-      const intensity = Math.round(
-        npWatts ? (npWatts / ftp) * 100 : 62 + ((avgHr - 110) / 70) * 32
-      );
+      const intensity = Math.round(58 + ((avgHr - 95) / 85) * 38);
 
       dailyLoad += load;
 
@@ -250,25 +225,24 @@ export function generateDemoDataset(referenceDate = new Date()) {
         type,
         name,
         moving_time: movingTime,
-        elapsed_time: Math.round(movingTime * (1.03 + rng() * 0.08)),
+        elapsed_time: Math.round(movingTime * (1.05 + rng() * 0.1)),
         distance,
         total_elevation_gain: elevation,
         icu_training_load: load,
         icu_intensity: intensity,
         average_heartrate: avgHr,
         max_heartrate: maxHr,
-        icu_average_watts: avgWatts,
-        icu_weighted_avg_watts: npWatts,
-        icu_ftp: avgWatts ? ftp : null,
+        icu_average_watts: null,
+        icu_weighted_avg_watts: null,
+        icu_ftp: null,
         calories,
         icu_ctl: Math.round(ctl * 10) / 10,
         icu_atl: Math.round(atl * 10) / 10,
-        trainer: type === 'VirtualRide',
+        trainer: false,
         source: 'DEMO',
       });
     }
 
-    // Exponentially weighted moving averages (standard 42d CTL / 7d ATL)
     ctl = ctl + (dailyLoad - ctl) / 42;
     atl = atl + (dailyLoad - atl) / 7;
 
@@ -282,7 +256,7 @@ export function generateDemoDataset(referenceDate = new Date()) {
   }
 
   return {
-    athleteName: 'Jan Novák',
+    athleteName: 'Honza K.',
     activities,
     wellness,
     isDemo: true,

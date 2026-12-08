@@ -1,7 +1,6 @@
 /**
- * Intervals Wrapped Analytics Engine.
- * Transforms raw Intervals.icu activities & wellness records into rich,
- * Czech-localized annual story insights, curves, records, and athlete archetype.
+ * Intervals Wrapped Analytics Engine — tailored for canoe polo / kayak athletes
+ * and their cross-training mix (running, strength, cycling, yoga, climbing, etc.).
  */
 
 const MONTH_NAMES_SHORT = [
@@ -27,48 +26,87 @@ const DAY_NAMES_IN = [
   'v pondělí', 'v úterý', 've středu', 've čtvrtek', 'v pátek', 'v sobotu', 'v neděli',
 ];
 
+const WATER_SPORT_KEYS = new Set([
+  'Kayaking',
+  'CanoePolo',
+  'Canoeing',
+  'StandUpPaddling',
+  'Rowing',
+]);
+
 const SPORT_META = {
+  Kayaking: { label: 'Kajak / Kanoepolo', color: '#0EA5E9' },
+  CanoePolo: { label: 'Kanoepolo', color: '#0284C7' },
+  Canoeing: { label: 'Kanoe / Kajak', color: '#38BDF8' },
+  StandUpPaddling: { label: 'Paddleboard (SUP)', color: '#22D3EE' },
+  Rowing: { label: 'Veslování / Pádlování', color: '#2DD4BF' },
+  Run: { label: 'Běh', color: '#D4F542' },
+  TrailRun: { label: 'Trailový běh', color: '#9ED636' },
+  VirtualRun: { label: 'Běh na páse', color: '#BFE359' },
+  WeightTraining: { label: 'Silový trénink', color: '#F5A623' },
+  Workout: { label: 'Funkční trénink', color: '#E6C67A' },
+  Crossfit: { label: 'CrossFit / HIIT', color: '#F59E0B' },
   Ride: { label: 'Cyklistika', color: '#FF4D24' },
   VirtualRide: { label: 'Trenažér / Zwift', color: '#FF7849' },
   GravelRide: { label: 'Gravel', color: '#E86A33' },
   MountainBikeRide: { label: 'MTB', color: '#D9531E' },
   EBikeRide: { label: 'E-Bike', color: '#F08C4B' },
-  Run: { label: 'Běh', color: '#D4F542' },
-  TrailRun: { label: 'Trailový běh', color: '#9ED636' },
-  VirtualRun: { label: 'Běh na páse', color: '#BFE359' },
-  Swim: { label: 'Plavání', color: '#38BDF8' },
-  OpenWaterSwim: { label: 'Plavání (otevřená voda)', color: '#0EA5E9' },
-  WeightTraining: { label: 'Silový trénink', color: '#F5A623' },
-  Workout: { label: 'Trénink', color: '#E6C67A' },
-  Crossfit: { label: 'CrossFit', color: '#F59E0B' },
+  RockClimbing: { label: 'Lezení / Bouldering', color: '#FB7185' },
   Yoga: { label: 'Jóga & Mobilita', color: '#A3E635' },
+  Swim: { label: 'Plavání', color: '#60A5FA' },
+  OpenWaterSwim: { label: 'Plavání (otevřená voda)', color: '#3B82F6' },
   Walk: { label: 'Chůze', color: '#94A3B8' },
   Hike: { label: 'Turistika', color: '#34D399' },
-  NordicSki: { label: 'Běžky', color: '#60A5FA' },
-  BackcountrySki: { label: 'Skialp', color: '#3B82F6' },
-  AlpineSki: { label: 'Sjezdové lyžování', color: '#93C5FD' },
-  Rowing: { label: 'Veslování', color: '#2DD4BF' },
-  Kayaking: { label: 'Kajak / Pádlování', color: '#14B8A6' },
+  NordicSki: { label: 'Běžky', color: '#818CF8' },
+  BackcountrySki: { label: 'Skialp', color: '#6366F1' },
+  AlpineSki: { label: 'Lyžování', color: '#93C5FD' },
   InlineSkate: { label: 'Inline brusle', color: '#FB923C' },
 };
 
-export function normalizeSportMeta(rawType) {
+export function normalizeSportMeta(rawType, rawName = '') {
   const clean = String(rawType || 'Workout').trim();
   if (SPORT_META[clean]) return { key: clean, ...SPORT_META[clean] };
 
   const lower = clean.toLowerCase();
+  const nameLower = String(rawName || '').toLowerCase();
+
+  if (lower.includes('kayak') || lower.includes('kajak') || lower.includes('paddle') || lower.includes('canoe') || lower.includes('kanoe')) {
+    if (lower.includes('sup') || lower.includes('standup')) {
+      return { key: 'StandUpPaddling', ...SPORT_META.StandUpPaddling };
+    }
+    if (lower.includes('canoe') && !lower.includes('polo')) {
+      return { key: 'Canoeing', ...SPORT_META.Canoeing };
+    }
+    return { key: 'Kayaking', ...SPORT_META.Kayaking };
+  }
+  if (lower.includes('climb') || lower.includes('boulder') || lower.includes('lezen') || nameLower.includes('boulder') || nameLower.includes('lezení')) {
+    return { key: 'RockClimbing', ...SPORT_META.RockClimbing };
+  }
+  if (lower.includes('yoga') || lower.includes('jóga') || lower.includes('pilates') || lower.includes('stretch') || lower.includes('mobilit')) {
+    return { key: 'Yoga', ...SPORT_META.Yoga };
+  }
+  if (lower.includes('weight') || lower.includes('strength') || lower.includes('gym') || lower.includes('síla') || lower.includes('posilovn')) {
+    return { key: 'WeightTraining', ...SPORT_META.WeightTraining };
+  }
+  if (lower.includes('crossfit') || lower.includes('hiit')) {
+    return { key: 'Crossfit', ...SPORT_META.Crossfit };
+  }
   if (lower.includes('virtual') && lower.includes('ride')) return { key: 'VirtualRide', ...SPORT_META.VirtualRide };
   if (lower.includes('gravel')) return { key: 'GravelRide', ...SPORT_META.GravelRide };
   if (lower.includes('mtb') || lower.includes('mountain')) return { key: 'MountainBikeRide', ...SPORT_META.MountainBikeRide };
-  if (lower.includes('ride') || lower.includes('cycl') || lower.includes('bike')) return { key: 'Ride', ...SPORT_META.Ride };
+  if (lower.includes('ride') || lower.includes('cycl') || lower.includes('bike') || lower.includes('kolo')) return { key: 'Ride', ...SPORT_META.Ride };
   if (lower.includes('trail')) return { key: 'TrailRun', ...SPORT_META.TrailRun };
-  if (lower.includes('run')) return { key: 'Run', ...SPORT_META.Run };
-  if (lower.includes('swim')) return { key: 'Swim', ...SPORT_META.Swim };
-  if (lower.includes('weight') || lower.includes('strength') || lower.includes('gym')) return { key: 'WeightTraining', ...SPORT_META.WeightTraining };
-  if (lower.includes('hike')) return { key: 'Hike', ...SPORT_META.Hike };
-  if (lower.includes('walk')) return { key: 'Walk', ...SPORT_META.Walk };
-  if (lower.includes('nordic') || lower.includes('ski')) return { key: 'NordicSki', ...SPORT_META.NordicSki };
-  if (lower.includes('row')) return { key: 'Rowing', ...SPORT_META.Rowing };
+  if (lower.includes('run') || lower.includes('běh')) return { key: 'Run', ...SPORT_META.Run };
+  if (lower.includes('swim') || lower.includes('plav')) return { key: 'Swim', ...SPORT_META.Swim };
+  if (lower.includes('hike') || lower.includes('turist')) return { key: 'Hike', ...SPORT_META.Hike };
+  if (lower.includes('walk') || lower.includes('chůz')) return { key: 'Walk', ...SPORT_META.Walk };
+  if (lower.includes('nordic') || lower.includes('ski') || lower.includes('běžk')) return { key: 'NordicSki', ...SPORT_META.NordicSki };
+  if (lower.includes('row') || lower.includes('vesl')) return { key: 'Rowing', ...SPORT_META.Rowing };
+
+  // Fallback check if generic Workout/Other has canoe polo / kayak in its name
+  if (nameLower.includes('kanoepolo') || nameLower.includes('canoe polo') || nameLower.includes('kajak') || nameLower.includes('kayak') || nameLower.includes('pádlo')) {
+    return { key: 'Kayaking', ...SPORT_META.Kayaking };
+  }
 
   return { key: clean, label: clean || 'Ostatní', color: '#CBD5E1' };
 }
@@ -144,7 +182,6 @@ function computeDailyStreak(sortedDays) {
 
 function computeWeeklyStreak(sortedWeekKeys) {
   if (sortedWeekKeys.length === 0) return 0;
-  // Convert YYYY-Www to Monday UTC date to compare consecutive weeks
   const toMonday = (key) => {
     const [yStr, wStr] = key.split('-W');
     const year = Number(yStr);
@@ -186,7 +223,6 @@ function synthesizeCtlSeries(activities, wellness) {
     return validWellness;
   }
 
-  // Fallback: compute rolling 42d CTL / 7d ATL from daily activity loads
   const loadByDay = new Map();
   for (const a of activities) {
     const day = a.start_date_local.slice(0, 10);
@@ -228,10 +264,65 @@ function determineArchetype({
   weekendTimeRatio,
   peakCtl,
   totalActivities,
+  waterSharePct,
+  strengthSharePct,
+  hardPct,
 }) {
   const elevPerKm = totalDistanceKm > 0 ? totalElevationM / totalDistanceKm : 0;
-  const significantSports = sports.filter((s) => s.sharePct >= 10).length;
+  const significantSports = sports.filter((s) => s.sharePct >= 8).length;
 
+  // Canoe polo / kayak-focused archetypes when water sports make up a major share
+  if (waterSharePct >= 30) {
+    if (hardPct >= 25 && waterSharePct >= 40) {
+      return {
+        title: 'Pán brankoviště',
+        subtitle: 'Sprint, obrátka, střela — žádný souboj není ztracený',
+        description:
+          'Většinu roku jsi strávil v kajaku v ostrém zápasovém tempu. Výbušnost na krátkých úsecích a tvrdé intervaly jsou tvoje parketa.',
+        traits: ['Výbušný záběr', 'Zápasové tempo', 'Živel na vodě'],
+      };
+    }
+
+    if (strengthSharePct >= 14) {
+      return {
+        title: 'Železný pádler',
+        subtitle: 'Síla z posilovny rovnou do každého záběru',
+        description:
+          'Kombinuješ tvrdou dřinu na vodě s poctivým silovým základem. V osobních soubojích i při dlouhých turnajích se jen tak neunavíš.',
+        traits: ['Silný záběr', 'Odolný střed těla', 'Turnajová výdrž'],
+      };
+    }
+
+    if (significantSports >= 4) {
+      return {
+        title: 'Obojživelník',
+        subtitle: 'Doma v kajaku, rychlý na souši, pevný ve skále',
+        description:
+          'Kajak je tvoje srdcovka, ale formu stavíš chytře napříč disciplínami — běh, síla, kolo, lezení nebo jóga tě udržují v top kondici celý rok.',
+        traits: ['Všestranný atlet', 'Celoroční forma', 'Pevný úchop'],
+      };
+    }
+
+    if (morningRatio >= 0.4) {
+      return {
+        title: 'Ranní pádler',
+        subtitle: 'Než se zvedne mlha nad vodou, ty už máš odtrénováno',
+        description:
+          'Tvoje tréninky startují brzy ráno, kdy je hladina nejklidnější. Disciplína a pravidelnost jsou tvoje největší zbraň.',
+        traits: ['Ranní hladina', 'Nezlomný návyk', 'Čistá hlava'],
+      };
+    }
+
+    return {
+      title: 'Vodní vytrvalec',
+      subtitle: 'Hladina je tvůj druhý domov od jara do zimy',
+      description:
+        'Kajak a pádlo tvoří páteř tvého roku. Hodiny na vodě i v bazénu ti vybudovaly motor, který nezpomalí ani v posledním zápase turnaje.',
+      traits: ['Motor v kajaku', 'Vytrvalý záběr', 'Celoroční voda'],
+    };
+  }
+
+  // General endurance / multisport archetypes
   if (elevPerKm >= 18 || totalElevationM >= 45000) {
     return {
       title: 'Horský kamzík',
@@ -325,19 +416,23 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     return ymd >= bounds.oldest && ymd <= bounds.newest;
   });
 
-  // Core accumulators
   let totalMovingSec = 0;
   let totalDistanceM = 0;
   let totalElevationM = 0;
   let totalLoad = 0;
   let totalCalories = 0;
 
+  // Water / Kayak specific accumulators
+  let waterMovingSec = 0;
+  let waterDistanceM = 0;
+  let waterSessions = 0;
+  let longestWater = null;
+
   const activeDaySet = new Set();
   const weekTotals = new Map();
   const sportMap = new Map();
   const monthMap = new Map();
 
-  // Day of week: 0=Mon .. 6=Sun
   const dowStats = Array.from({ length: 7 }, (_, i) => ({
     index: i,
     short: DAY_NAMES_SHORT[i],
@@ -347,7 +442,6 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     hours: 0,
   }));
 
-  // Time of day buckets
   const todBuckets = {
     morning: { label: 'Ráno (5–9 h)', count: 0 },
     midday: { label: 'Dopoledne (9–14 h)', count: 0 },
@@ -355,7 +449,6 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     evening: { label: 'Večer (18–5 h)', count: 0 },
   };
 
-  // Intensity distribution
   const intensityBuckets = { easy: 0, moderate: 0, hard: 0 };
 
   let maxFtp = 0;
@@ -397,7 +490,6 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     else if (hour >= 14 && hour < 18) todBuckets.afternoon.count++;
     else todBuckets.evening.count++;
 
-    // Week aggregation
     if (!Number.isNaN(dt.getTime())) {
       const wk = getIsoWeekKey(dt);
       const prevWk = weekTotals.get(wk) || { key: wk, hours: 0, load: 0, count: 0 };
@@ -407,7 +499,6 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
       weekTotals.set(wk, prevWk);
     }
 
-    // Month aggregation (YYYY-MM)
     const ym = ymd.slice(0, 7);
     const mIdx = Number(ym.slice(5, 7)) - 1;
     const prevM = monthMap.get(ym) || {
@@ -430,8 +521,7 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     prevM.count += 1;
     monthMap.set(ym, prevM);
 
-    // Sport aggregation
-    const meta = normalizeSportMeta(act.type);
+    const meta = normalizeSportMeta(act.type, act.name);
     const prevS = sportMap.get(meta.key) || {
       key: meta.key,
       label: meta.label,
@@ -449,7 +539,15 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     prevS.load += load;
     sportMap.set(meta.key, prevS);
 
-    // Performance metrics
+    if (WATER_SPORT_KEYS.has(meta.key)) {
+      waterMovingSec += movingSec;
+      waterDistanceM += distM;
+      waterSessions += 1;
+      if (!longestWater || movingSec > (Number(longestWater.moving_time) || 0)) {
+        longestWater = act;
+      }
+    }
+
     const ftp = Number(act.icu_ftp) || 0;
     const np = Number(act.icu_weighted_avg_watts) || Number(act.icu_average_watts) || 0;
     const avgHr = Number(act.average_heartrate) || 0;
@@ -475,7 +573,6 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
       else intensityBuckets.hard++;
     }
 
-    // Records
     if (!longestByTime || movingSec > (Number(longestByTime.moving_time) || 0)) {
       longestByTime = act;
     }
@@ -494,7 +591,6 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
   const totalDistanceKm = totalDistanceM / 1000;
   const activeDays = activeDaySet.size;
 
-  // Sports sorted by hours desc
   const sports = Array.from(sportMap.values())
     .sort((a, b) => b.hours - a.hours)
     .map((s) => ({
@@ -502,14 +598,18 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
       sharePct: totalHours > 0 ? Math.round((s.hours / totalHours) * 100) : 0,
     }));
 
-  // Monthly series (sorted chronologically, up to last 12 months if spanning >12)
+  const waterHours = waterMovingSec / 3600;
+  const waterDistanceKm = waterDistanceM / 1000;
+  const waterSharePct = totalHours > 0 ? Math.round((waterHours / totalHours) * 100) : 0;
+  const strengthSport = sports.find((s) => s.key === 'WeightTraining' || s.key === 'Crossfit');
+  const strengthSharePct = strengthSport ? strengthSport.sharePct : 0;
+
   let months = Array.from(monthMap.values()).sort((a, b) => a.ym.localeCompare(b.ym));
   if (months.length > 12) {
     months = months.slice(-12);
   }
   const peakMonth = months.reduce((best, m) => (!best || m.hours > best.hours ? m : best), null);
 
-  // Streaks & weeks
   const sortedDays = Array.from(activeDaySet).sort();
   const dailyStreak = computeDailyStreak(sortedDays);
   const weeklyStreak = computeWeeklyStreak(Array.from(weekTotals.keys()));
@@ -518,14 +618,12 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     null
   );
 
-  // Date span for weekly average
   const firstDay = new Date(`${sortedDays[0]}T00:00:00Z`);
   const lastDay = new Date(`${sortedDays[sortedDays.length - 1]}T00:00:00Z`);
   const spanDays = Math.max(7, Math.round((lastDay - firstDay) / 86400000) + 1);
   const spanWeeks = Math.max(1, spanDays / 7);
   const avgWeeklyHours = totalHours / spanWeeks;
 
-  // Favorite day & time of day
   const favoriteDay = dowStats.reduce((best, d) => (!best || d.hours > best.hours ? d : best), dowStats[0]);
   const weekendHours = dowStats[5].hours + dowStats[6].hours;
   const weekendTimeRatio = totalHours > 0 ? weekendHours / totalHours : 0;
@@ -534,7 +632,6 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
   const favoriteTimeOfDay = todList.reduce((best, b) => (!best || b.count > best.count ? b : best), todList[0]);
   const morningRatio = filtered.length > 0 ? todBuckets.morning.count / filtered.length : 0;
 
-  // CTL / Fitness series
   const ctlSeries = synthesizeCtlSeries(filtered, filteredWellness);
   let peakCtl = 0;
   let peakCtlDate = null;
@@ -551,7 +648,6 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     }
   }
 
-  // Intensity percentages
   const intensityTotal = intensityBuckets.easy + intensityBuckets.moderate + intensityBuckets.hard;
   const intensityPct = intensityTotal > 0
     ? {
@@ -561,13 +657,16 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
       }
     : { easy: 60, moderate: 25, hard: 15 };
 
-  // Fun Czech equivalents
+  // Fun Czech + Canoe Polo equivalents
+  // 1 canoe polo match = 2 × 10 min = 20 min net playing time
   const equivalents = {
     snezkaCount: Math.round((totalElevationM / 1603) * 10) / 10,
     everestCount: Math.round((totalElevationM / 8848) * 10) / 10,
     marathons: Math.round((totalDistanceKm / 42.195) * 10) / 10,
     pragueToBrno: Math.round((totalDistanceKm / 205) * 10) / 10,
     fullDaysMoving: Math.round((totalHours / 24) * 10) / 10,
+    poloMatches: Math.round((waterHours > 0 ? waterHours : totalHours) * 3), // 20 min each
+    vltavaTrips: Math.round(((waterDistanceKm > 0 ? waterDistanceKm : totalDistanceKm) / 430) * 10) / 10,
   };
 
   const archetype = determineArchetype({
@@ -581,13 +680,16 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     weekendTimeRatio,
     peakCtl,
     totalActivities: filtered.length,
+    waterSharePct,
+    strengthSharePct,
+    hardPct: intensityPct.hard,
   });
 
   const formatRecord = (act) =>
     act
       ? {
-          name: act.name || normalizeSportMeta(act.type).label,
-          sport: normalizeSportMeta(act.type).label,
+          name: act.name || normalizeSportMeta(act.type, act.name).label,
+          sport: normalizeSportMeta(act.type, act.name).label,
           date: String(act.start_date_local).slice(0, 10),
           movingSec: Number(act.moving_time) || 0,
           distanceKm: (Number(act.distance) || 0) / 1000,
@@ -603,6 +705,13 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     dateRange: {
       first: sortedDays[0],
       last: sortedDays[sortedDays.length - 1],
+    },
+    isWaterFocused: waterSharePct >= 25,
+    water: {
+      hours: waterHours,
+      distanceKm: waterDistanceKm,
+      sessions: waterSessions,
+      sharePct: waterSharePct,
     },
     totals: {
       activities: filtered.length,
@@ -642,6 +751,7 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     records: {
       longestTime: formatRecord(longestByTime),
       longestDistance: formatRecord(longestByDistance),
+      longestWater: formatRecord(longestWater),
       highestElevation: formatRecord(highestElevation),
       hardestLoad: formatRecord(hardestByLoad),
     },
