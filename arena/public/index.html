@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="cs">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Intervals Arena – Online závod kanoepolistů &amp; multisport</title>
+    <meta
+      name="description"
+      content="Online tréninková závodní hra propojená s Intervals.icu API. Sleduj v reálném čase, jak se tvůj tým předjíždí na kajaku, kole i v posilovně."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles/main.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 36 36" fill="none">
+              <path
+                d="M4 19C10 13 26 13 32 19C26 25 10 25 4 19Z"
+                fill="#0EA5E9"
+                stroke="#E0F2FE"
+                stroke-width="1.6"
+              />
+              <circle cx="18" cy="19" r="3.6" fill="#0B1622" stroke="#E0F2FE" stroke-width="1.5" />
+              <path d="M12 8L24 30" stroke="#FF5A36" stroke-width="2.4" stroke-linecap="round" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">Intervals Arena</h1>
+            <p class="brand-subtitle" id="roomTitle">Načítání týmové místnosti…</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button
+            type="button"
+            class="room-pill"
+            id="roomSwitchBtn"
+            title="Přepnout nebo vytvořit týmovou místnost"
+          >
+            <span class="room-pill-label">Kód týmu</span>
+            <strong class="room-pill-code" id="roomCodeDisplay">DEMO-POLO</strong>
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-ghost"
+            id="copyInviteBtn"
+            title="Zkopírovat odkaz pro spoluhráče"
+          >
+            Pozvat tým
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-ghost"
+            id="syncRoomBtn"
+            title="Stáhnout nejnovější tréninky všech hráčů z Intervals.icu"
+          >
+            <span class="sync-dot" id="syncDot"></span>
+            Synchronizovat
+          </button>
+
+          <button type="button" class="btn btn-primary" id="openJoinBtn">
+            + Připojit se přes API
+          </button>
+        </div>
+      </header>
+
+      <!-- Control Bar: Sport Layers + Period + Metric -->
+      <section class="control-bar" aria-label="Nastavení závodu">
+        <div class="layer-tabs" role="tablist" aria-label="Sportovní vrstvy">
+          <button
+            type="button"
+            class="layer-tab is-active"
+            role="tab"
+            aria-selected="true"
+            data-layer="water"
+            id="layerTab-water"
+          >
+            <span class="layer-swatch" style="--swatch: #0EA5E9"></span>
+            <span>Kanoepolo &amp; Kajak</span>
+          </button>
+          <button
+            type="button"
+            class="layer-tab"
+            role="tab"
+            aria-selected="false"
+            data-layer="cycling"
+            id="layerTab-cycling"
+          >
+            <span class="layer-swatch" style="--swatch: #FF5A36"></span>
+            <span>Cyklistika</span>
+          </button>
+          <button
+            type="button"
+            class="layer-tab"
+            role="tab"
+            aria-selected="false"
+            data-layer="strength"
+            id="layerTab-strength"
+          >
+            <span class="layer-swatch" style="--swatch: #F59E0B"></span>
+            <span>Síla &amp; Posilovna</span>
+          </button>
+          <button
+            type="button"
+            class="layer-tab"
+            role="tab"
+            aria-selected="false"
+            data-layer="all"
+            id="layerTab-all"
+          >
+            <span class="layer-swatch" style="--swatch: #10B981"></span>
+            <span>Celkový závod</span>
+          </button>
+        </div>
+
+        <div class="filter-group">
+          <div class="segmented" role="group" aria-label="Časové období" id="periodGroup">
+            <button type="button" class="seg-btn" data-period="7d">7 dní</button>
+            <button type="button" class="seg-btn is-active" data-period="30d">30 dní</button>
+            <button type="button" class="seg-btn" data-period="90d">90 dní</button>
+            <button type="button" class="seg-btn" data-period="season">Sezóna</button>
+          </div>
+
+          <label class="select-wrap" for="metricSelect">
+            <span class="sr-only">Metrika závodu</span>
+            <select id="metricSelect" class="metric-select">
+              <option value="load">Zátěž (Load / TSS)</option>
+              <option value="time">Čas tréninku (h)</option>
+              <option value="distance">Vzdálenost (km)</option>
+              <option value="ctl">Kondice (CTL)</option>
+              <option value="sessions">Počet tréninků</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <!-- Main Arena + Leaderboard Grid -->
+      <main class="arena-grid">
+        <!-- Left: Live Interactive Race Track -->
+        <section class="arena-panel" aria-label="Závodní dráha">
+          <div class="arena-header">
+            <div>
+              <h2 class="arena-title" id="arenaLayerTitle">Kanoepolo &amp; Kajak – Živý závod</h2>
+              <p class="arena-desc" id="arenaLayerDesc">
+                Klikni na libovolný kajak pro detailní telemetrii nebo spusť přehrání průběhu.
+              </p>
+            </div>
+            <div class="team-summary-strip" id="teamSummaryStrip">
+              <div class="mini-stat">
+                <span class="mini-stat-label">Týmový Load</span>
+                <strong class="mini-stat-val" id="teamLoadVal">–</strong>
+              </div>
+              <div class="mini-stat">
+                <span class="mini-stat-label">Odtrénováno</span>
+                <strong class="mini-stat-val" id="teamTimeVal">–</strong>
+              </div>
+              <div class="mini-stat">
+                <span class="mini-stat-label">Vzdálenost</span>
+                <strong class="mini-stat-val" id="teamDistVal">–</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="canvas-stage" id="canvasStage">
+            <canvas id="raceCanvas" aria-label="Animovaná závodní dráha hráčů"></canvas>
+            <div class="overtake-banner" id="overtakeBanner" aria-live="polite"></div>
+            <div class="canvas-empty" id="canvasEmpty" hidden>
+              <p>V této místnosti zatím není žádný hráč.</p>
+              <button type="button" class="btn btn-primary" id="emptyJoinBtn">
+                Připojit první účet z Intervals.icu
+              </button>
+            </div>
+          </div>
+
+          <!-- Replay Controls -->
+          <div class="replay-bar">
+            <button
+              type="button"
+              class="btn btn-replay"
+              id="playReplayBtn"
+              aria-label="Přehrát průběh závodu a předjíždění"
+            >
+              ▶ Přehrát průběh
+            </button>
+            <button type="button" class="btn btn-speed" id="speedToggleBtn" title="Rychlost přehrávání">
+              1×
+            </button>
+            <input
+              type="range"
+              id="timelineSlider"
+              class="timeline-slider"
+              min="0"
+              max="29"
+              value="29"
+              aria-label="Časová osa závodu"
+            />
+            <span class="timeline-date" id="timelineDateLabel">–</span>
+          </div>
+        </section>
+
+        <!-- Right: Live Standings & Overtake Feed -->
+        <aside class="sidebar-panel" aria-label="Žebříček a průběh">
+          <div class="panel-header">
+            <h2>Pořadí v aréně</h2>
+            <span class="player-count-tag" id="playerCountTag">0 hráčů</span>
+          </div>
+
+          <ol class="standings-list" id="standingsList"></ol>
+
+          <div class="overtake-feed-box">
+            <h3>Poslední předjetí</h3>
+            <ul class="overtake-list" id="overtakeList"></ul>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <!-- Player Telemetry Drawer -->
+    <div class="drawer-backdrop" id="playerDrawerBackdrop" hidden>
+      <aside class="player-drawer" id="playerDrawer" role="dialog" aria-modal="true" aria-labelledby="drawerPlayerName">
+        <div class="drawer-head">
+          <div class="drawer-identity">
+            <span class="drawer-cap" id="drawerCapNumber">7</span>
+            <div>
+              <h2 id="drawerPlayerName">Hráč</h2>
+              <p class="drawer-sub" id="drawerPlayerMeta">Synchronizováno z Intervals.icu</p>
+            </div>
+          </div>
+          <button type="button" class="icon-close" id="closeDrawerBtn" aria-label="Zavřít detail">
+            ✕
+          </button>
+        </div>
+
+        <div class="drawer-body" id="drawerBody"></div>
+
+        <div class="drawer-footer" id="drawerFooter"></div>
+      </aside>
+    </div>
+
+    <!-- Join Race Modal (Intervals.icu API / CSV) -->
+    <div class="modal-backdrop" id="joinModalBackdrop" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="joinModalTitle">
+        <div class="modal-head">
+          <div>
+            <h2 id="joinModalTitle">Připojit se do závodu</h2>
+            <p class="modal-sub">
+              Tvůj Intervals.icu API klíč zůstává zašifrovaný na serveru a ostatní hráči ho nikdy neuvidí.
+            </p>
+          </div>
+          <button type="button" class="icon-close" id="closeJoinModalBtn" aria-label="Zavřít">
+            ✕
+          </button>
+        </div>
+
+        <div class="modal-tabs" role="tablist">
+          <button type="button" class="modal-tab is-active" data-join-mode="api" id="joinTabApi">
+            Intervals.icu API (doporučeno)
+          </button>
+          <button type="button" class="modal-tab" data-join-mode="csv" id="joinTabCsv">
+            CSV export (pokud máš data ze Stravy)
+          </button>
+        </div>
+
+        <form id="joinForm" class="modal-form">
+          <div class="form-row-2">
+            <label class="field">
+              <span>Přezdívka / Jméno v závodě</span>
+              <input type="text" id="joinName" placeholder="např. Honza" maxlength="32" />
+            </label>
+            <label class="field">
+              <span>Číslo helmy / dresu</span>
+              <input type="text" id="joinCap" placeholder="7" maxlength="3" value="7" />
+            </label>
+          </div>
+
+          <div class="field">
+            <span>Barva kajaku &amp; dresu</span>
+            <div class="color-picker-row" id="colorPickerRow"></div>
+          </div>
+
+          <div id="apiFieldsSection">
+            <div class="form-row-2">
+              <label class="field">
+                <span>Athlete ID <small>(volitelné, výchozí 0)</small></span>
+                <input type="text" id="joinAthleteId" placeholder="i123456 nebo 0" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>Intervals.icu API klíč *</span>
+                <input
+                  type="password"
+                  id="joinApiKey"
+                  placeholder="Vlož svůj API key"
+                  autocomplete="off"
+                />
+              </label>
+            </div>
+
+            <details class="api-guide">
+              <summary>Kde najdu svůj Intervals.icu API klíč? (30 sekund)</summary>
+              <ol>
+                <li>Otevři <a href="https://intervals.icu/settings" target="_blank" rel="noopener">intervals.icu → Settings</a>.</li>
+                <li>Sjeď dolů do sekce <strong>Developer Settings</strong>.</li>
+                <li>U položky <strong>API Key</strong> klikni na <em>View</em> a klíč zkopíruj sem.</li>
+                <li>Vedle najdeš i své <strong>Athlete ID</strong> (např. <code>i123456</code>) – nebo nech pole prázdné.</li>
+              </ol>
+            </details>
+          </div>
+
+          <div id="csvFieldsSection" hidden>
+            <label class="field">
+              <span>Nahraj CSV z Intervals.icu (Aktivity → Možnosti → Download CSV)</span>
+              <input type="file" id="joinCsvFile" accept=".csv,text/csv" />
+            </label>
+            <p class="field-hint">
+              CSV export funguje i pro tréninky původně nahrané ze Stravy, které API Intervals.icu nesmí vracet.
+            </p>
+          </div>
+
+          <div class="form-error" id="joinError" hidden></div>
+
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" id="cancelJoinBtn">Zrušit</button>
+            <button type="submit" class="btn btn-primary" id="submitJoinBtn">
+              Připojit a vyrazit na trať
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Room Switcher / Create Room Modal -->
+    <div class="modal-backdrop" id="roomModalBackdrop" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="roomModalTitle">
+        <div class="modal-head">
+          <div>
+            <h2 id="roomModalTitle">Týmové místnosti</h2>
+            <p class="modal-sub">
+              Připoj se kódem ke svému týmu nebo založ novou soukromou ligu pro svůj klub.
+            </p>
+          </div>
+          <button type="button" class="icon-close" id="closeRoomModalBtn" aria-label="Zavřít">
+            ✕
+          </button>
+        </div>
+
+        <div class="room-modal-body">
+          <form id="enterCodeForm" class="inline-code-form">
+            <input
+              type="text"
+              id="enterRoomCodeInput"
+              placeholder="Zadej kód místnosti (např. POLO-A1B2)"
+              maxlength="18"
+            />
+            <button type="submit" class="btn btn-primary">Vstoupit</button>
+          </form>
+
+          <div class="room-section">
+            <h3>Dostupné místnosti</h3>
+            <ul class="room-list" id="roomList"></ul>
+          </div>
+
+          <div class="room-divider"></div>
+
+          <form id="createRoomForm" class="modal-form">
+            <h3>Založit novou týmovou ligu</h3>
+            <div class="form-row-2">
+              <label class="field">
+                <span>Název týmu / ligy *</span>
+                <input
+                  type="text"
+                  id="newRoomName"
+                  placeholder="např. KVS Praha Kanoepolo"
+                  maxlength="60"
+                  required
+                />
+              </label>
+              <label class="field">
+                <span>Vlastní kód <small>(volitelné)</small></span>
+                <input
+                  type="text"
+                  id="newRoomCode"
+                  placeholder="např. KVS-2026"
+                  maxlength="18"
+                />
+              </label>
+            </div>
+            <div class="form-error" id="roomError" hidden></div>
+            <div class="modal-actions">
+              <button type="submit" class="btn btn-primary" id="createRoomBtn">
+                Vytvořit místnost
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,228 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createDemoRoom } from './demo.js';
+import {
+  decryptSecret,
+  encryptSecret,
+  generateToken,
+  resolveEncryptionKey,
+} from './crypto.js';
+
+const COLOR_PALETTE = [
+  '#0EA5E9',
+  '#FF5A36',
+  '#10B981',
+  '#F59E0B',
+  '#EC4899',
+  '#38BDF8',
+  '#F97316',
+  '#22C55E',
+  '#EAB308',
+  '#FB7185',
+];
+
+function sanitizeRoomCode(raw) {
+  return String(raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .slice(0, 18);
+}
+
+function generateRoomCode() {
+  const prefixes = ['POLO', 'KAJAK', 'VODA', 'SPRINT', 'TYM', 'ARENA'];
+  const prefix = prefixes[crypto.randomInt(prefixes.length)];
+  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `${prefix}-${suffix}`;
+}
+
+export class ArenaStore {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+    this.dbFile = path.join(dataDir, 'db.json');
+    this.encKey = resolveEncryptionKey(dataDir);
+    this.data = { rooms: {} };
+    this.load();
+    this.ensureDemoRoom();
+  }
+
+  load() {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    if (fs.existsSync(this.dbFile)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(this.dbFile, 'utf8'));
+        if (parsed && typeof parsed === 'object' && parsed.rooms) {
+          this.data = parsed;
+        }
+      } catch {
+        this.data = { rooms: {} };
+      }
+    }
+  }
+
+  save() {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const tmpFile = `${this.dbFile}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(this.data, null, 2), 'utf8');
+    fs.renameSync(tmpFile, this.dbFile);
+  }
+
+  ensureDemoRoom() {
+    const existing = this.data.rooms['DEMO-POLO'];
+    if (!existing) {
+      this.data.rooms['DEMO-POLO'] = createDemoRoom();
+      this.save();
+    }
+  }
+
+  listRooms() {
+    return Object.values(this.data.rooms)
+      .map((r) => ({
+        code: r.code,
+        name: r.name,
+        isDemo: Boolean(r.isDemo),
+        playerCount: Array.isArray(r.players) ? r.players.length : 0,
+        createdAt: r.createdAt,
+      }))
+      .sort((a, b) => Number(b.isDemo) - Number(a.isDemo) || b.createdAt.localeCompare(a.createdAt));
+  }
+
+  getRoom(code) {
+    const clean = sanitizeRoomCode(code);
+    return this.data.rooms[clean] || null;
+  }
+
+  createRoom({ name, code }) {
+    const cleanName = String(name || '').trim().slice(0, 60);
+    if (!cleanName) {
+      throw new Error('Zadej název týmu nebo místnosti.');
+    }
+
+    let finalCode = sanitizeRoomCode(code);
+    if (!finalCode) {
+      do {
+        finalCode = generateRoomCode();
+      } while (this.data.rooms[finalCode]);
+    } else if (finalCode.length < 3) {
+      throw new Error('Kód místnosti musí mít alespoň 3 znaky (písmena/čísla).');
+    } else if (this.data.rooms[finalCode]) {
+      throw new Error(`Místnost s kódem ${finalCode} už existuje. Zvol jiný kód.`);
+    }
+
+    const room = {
+      code: finalCode,
+      name: cleanName,
+      createdAt: new Date().toISOString(),
+      isDemo: false,
+      players: [],
+    };
+    this.data.rooms[finalCode] = room;
+    this.save();
+    return room;
+  }
+
+  upsertPlayer(roomCode, payload) {
+    const room = this.getRoom(roomCode);
+    if (!room) {
+      throw new Error('Místnost nebyla nalezena.');
+    }
+
+    const name = String(payload.name || '').trim().slice(0, 32);
+    if (!name) {
+      throw new Error('Zadej své jméno nebo přezdívku.');
+    }
+
+    const capNumber = String(payload.capNumber || '').trim().replace(/[^0-9A-Z]/gi, '').slice(0, 3) || String(room.players.length + 1);
+    const color = /^#[0-9a-f]{6}$/i.test(String(payload.color || ''))
+      ? String(payload.color)
+      : COLOR_PALETTE[room.players.length % COLOR_PALETTE.length];
+
+    const encryptedApiKey = payload.apiKey ? encryptSecret(payload.apiKey, this.encKey) : null;
+
+    // Update existing player if same athleteId (non-'0') or matching playerToken
+    let existing = null;
+    if (payload.playerToken) {
+      existing = room.players.find((p) => p.playerToken && p.playerToken === payload.playerToken);
+    }
+    if (!existing && payload.athleteId && payload.athleteId !== '0') {
+      existing = room.players.find((p) => p.athleteId && p.athleteId === payload.athleteId);
+    }
+
+    if (existing) {
+      existing.name = name;
+      existing.capNumber = capNumber;
+      existing.color = color;
+      existing.source = payload.source || existing.source;
+      if (encryptedApiKey) existing.encryptedApiKey = encryptedApiKey;
+      if (payload.athleteId) existing.athleteId = payload.athleteId;
+      existing.activities = payload.activities || existing.activities;
+      existing.wellness = payload.wellness || existing.wellness;
+      existing.omittedStravaCount = payload.omittedStravaCount ?? existing.omittedStravaCount ?? 0;
+      existing.lastSyncedAt = new Date().toISOString();
+      if (!existing.playerToken) existing.playerToken = generateToken();
+      this.save();
+      return { player: existing, playerToken: existing.playerToken };
+    }
+
+    const playerToken = generateToken();
+    const player = {
+      id: `p-${crypto.randomBytes(6).toString('hex')}`,
+      name,
+      capNumber,
+      color,
+      athleteId: payload.athleteId || null,
+      encryptedApiKey,
+      playerToken,
+      source: payload.source || 'api',
+      isDemo: false,
+      joinedAt: new Date().toISOString(),
+      lastSyncedAt: new Date().toISOString(),
+      omittedStravaCount: payload.omittedStravaCount || 0,
+      activities: payload.activities || [],
+      wellness: payload.wellness || [],
+    };
+
+    room.players.push(player);
+    this.save();
+    return { player, playerToken };
+  }
+
+  getPlayerApiKey(player) {
+    if (!player?.encryptedApiKey) return null;
+    return decryptSecret(player.encryptedApiKey, this.encKey);
+  }
+
+  updatePlayerSyncData(roomCode, playerId, { activities, wellness, omittedStravaCount, athleteId }) {
+    const room = this.getRoom(roomCode);
+    if (!room) return null;
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) return null;
+
+    player.activities = activities;
+    player.wellness = wellness;
+    player.omittedStravaCount = omittedStravaCount || 0;
+    if (athleteId) player.athleteId = athleteId;
+    player.lastSyncedAt = new Date().toISOString();
+    this.save();
+    return player;
+  }
+
+  removePlayer(roomCode, playerId, playerToken) {
+    const room = this.getRoom(roomCode);
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    const idx = room.players.findIndex((p) => p.id === playerId);
+    if (idx === -1) throw new Error('Hráč nebyl nalezen.');
+
+    const target = room.players[idx];
+    if (target.isDemo) {
+      throw new Error('Demo hráče nelze z ukázkové místnosti odstranit.');
+    }
+    if (!target.playerToken || target.playerToken !== playerToken) {
+      throw new Error('Nemáš oprávnění odstranit tohoto hráče.');
+    }
+
+    room.players.splice(idx, 1);
+    this.save();
+    return true;
+  }
+}

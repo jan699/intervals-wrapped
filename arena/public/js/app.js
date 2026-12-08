@@ -1,0 +1,807 @@
+import {
+  escapeHtml,
+  formatFullDate,
+  formatMetricValue,
+  formatRelativeSync,
+  formatShortDate,
+} from './format.js';
+import { RaceCanvas } from './raceCanvas.js';
+
+const COLOR_OPTIONS = [
+  '#0EA5E9',
+  '#FF5A36',
+  '#10B981',
+  '#F59E0B',
+  '#EC4899',
+  '#38BDF8',
+  '#F97316',
+  '#22C55E',
+  '#EAB308',
+  '#FB7185',
+];
+
+const LAYER_ACCENTS = {
+  water: '#0EA5E9',
+  cycling: '#FF5A36',
+  strength: '#F59E0B',
+  all: '#10B981',
+};
+
+const state = {
+  roomCode: getInitialRoomCode(),
+  layer: 'water',
+  metric: 'load',
+  period: '30d',
+  snapshot: null,
+  selectedPlayerId: null,
+  frameIndex: 0,
+  isPlaying: false,
+  playSpeed: 1,
+  playTimer: null,
+  overtakeTimer: null,
+  joinMode: 'api',
+  joinColor: COLOR_OPTIONS[0],
+};
+
+function getInitialRoomCode() {
+  const params = new URLSearchParams(window.location.search);
+  const fromUrl = params.get('room');
+  if (fromUrl) return fromUrl.toUpperCase();
+  return localStorage.getItem('arena_last_room') || 'DEMO-POLO';
+}
+
+function getSavedPlayerToken(roomCode, playerId) {
+  try {
+    const map = JSON.parse(localStorage.getItem('arena_player_tokens') || '{}');
+    return map[`${roomCode}:${playerId}`] || null;
+  } catch {
+    return null;
+  }
+}
+
+function savePlayerToken(roomCode, playerId, token) {
+  try {
+    const map = JSON.parse(localStorage.getItem('arena_player_tokens') || '{}');
+    map[`${roomCode}:${playerId}`] = token;
+    localStorage.setItem('arena_player_tokens', JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function removeSavedPlayerToken(roomCode, playerId) {
+  try {
+    const map = JSON.parse(localStorage.getItem('arena_player_tokens') || '{}');
+    delete map[`${roomCode}:${playerId}`];
+    localStorage.setItem('arena_player_tokens', JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+async function apiFetch(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Chyba serveru (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+// DOM Elements
+const els = {
+  roomTitle: document.getElementById('roomTitle'),
+  roomCodeDisplay: document.getElementById('roomCodeDisplay'),
+  roomSwitchBtn: document.getElementById('roomSwitchBtn'),
+  copyInviteBtn: document.getElementById('copyInviteBtn'),
+  syncRoomBtn: document.getElementById('syncRoomBtn'),
+  syncDot: document.getElementById('syncDot'),
+  openJoinBtn: document.getElementById('openJoinBtn'),
+  emptyJoinBtn: document.getElementById('emptyJoinBtn'),
+  layerTabs: document.querySelectorAll('.layer-tab'),
+  periodBtns: document.querySelectorAll('#periodGroup .seg-btn'),
+  metricSelect: document.getElementById('metricSelect'),
+  arenaLayerTitle: document.getElementById('arenaLayerTitle'),
+  arenaLayerDesc: document.getElementById('arenaLayerDesc'),
+  teamLoadVal: document.getElementById('teamLoadVal'),
+  teamTimeVal: document.getElementById('teamTimeVal'),
+  teamDistVal: document.getElementById('teamDistVal'),
+  raceCanvas: document.getElementById('raceCanvas'),
+  canvasEmpty: document.getElementById('canvasEmpty'),
+  overtakeBanner: document.getElementById('overtakeBanner'),
+  playReplayBtn: document.getElementById('playReplayBtn'),
+  speedToggleBtn: document.getElementById('speedToggleBtn'),
+  timelineSlider: document.getElementById('timelineSlider'),
+  timelineDateLabel: document.getElementById('timelineDateLabel'),
+  playerCountTag: document.getElementById('playerCountTag'),
+  standingsList: document.getElementById('standingsList'),
+  overtakeList: document.getElementById('overtakeList'),
+  // Drawer
+  playerDrawerBackdrop: document.getElementById('playerDrawerBackdrop'),
+  drawerCapNumber: document.getElementById('drawerCapNumber'),
+  drawerPlayerName: document.getElementById('drawerPlayerName'),
+  drawerPlayerMeta: document.getElementById('drawerPlayerMeta'),
+  drawerBody: document.getElementById('drawerBody'),
+  drawerFooter: document.getElementById('drawerFooter'),
+  closeDrawerBtn: document.getElementById('closeDrawerBtn'),
+  // Join Modal
+  joinModalBackdrop: document.getElementById('joinModalBackdrop'),
+  closeJoinModalBtn: document.getElementById('closeJoinModalBtn'),
+  cancelJoinBtn: document.getElementById('cancelJoinBtn'),
+  joinTabs: document.querySelectorAll('[data-join-mode]'),
+  apiFieldsSection: document.getElementById('apiFieldsSection'),
+  csvFieldsSection: document.getElementById('csvFieldsSection'),
+  joinForm: document.getElementById('joinForm'),
+  joinName: document.getElementById('joinName'),
+  joinCap: document.getElementById('joinCap'),
+  joinAthleteId: document.getElementById('joinAthleteId'),
+  joinApiKey: document.getElementById('joinApiKey'),
+  joinCsvFile: document.getElementById('joinCsvFile'),
+  colorPickerRow: document.getElementById('colorPickerRow'),
+  joinError: document.getElementById('joinError'),
+  submitJoinBtn: document.getElementById('submitJoinBtn'),
+  // Room Modal
+  roomModalBackdrop: document.getElementById('roomModalBackdrop'),
+  closeRoomModalBtn: document.getElementById('closeRoomModalBtn'),
+  enterCodeForm: document.getElementById('enterCodeForm'),
+  enterRoomCodeInput: document.getElementById('enterRoomCodeInput'),
+  roomList: document.getElementById('roomList'),
+  createRoomForm: document.getElementById('createRoomForm'),
+  newRoomName: document.getElementById('newRoomName'),
+  newRoomCode: document.getElementById('newRoomCode'),
+  roomError: document.getElementById('roomError'),
+  toast: document.getElementById('toast'),
+};
+
+const raceCanvas = new RaceCanvas(els.raceCanvas, {
+  onSelectPlayer: (playerId) => openPlayerDrawer(playerId),
+});
+
+let toastTimer = null;
+function showToast(message) {
+  els.toast.textContent = message;
+  els.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    els.toast.hidden = true;
+  }, 3400);
+}
+
+function showOvertakeBanner(text) {
+  els.overtakeBanner.textContent = text;
+  els.overtakeBanner.classList.add('is-visible');
+  clearTimeout(state.overtakeTimer);
+  state.overtakeTimer = setTimeout(() => {
+    els.overtakeBanner.classList.remove('is-visible');
+  }, 2400);
+}
+
+function setActiveAccent(layer) {
+  const accent = LAYER_ACCENTS[layer] || LAYER_ACCENTS.water;
+  document.documentElement.style.setProperty('--accent-active', accent);
+}
+
+function updateUrlRoom(code) {
+  localStorage.setItem('arena_last_room', code);
+  const url = new URL(window.location.href);
+  url.searchParams.set('room', code);
+  window.history.replaceState({}, '', url.toString());
+}
+
+async function loadRaceSnapshot({ keepFrame = false } = {}) {
+  stopReplay();
+  setActiveAccent(state.layer);
+
+  try {
+    const query = new URLSearchParams({
+      layer: state.layer,
+      metric: state.metric,
+      period: state.period,
+    });
+    const data = await apiFetch(
+      `/api/rooms/${encodeURIComponent(state.roomCode)}/race?${query.toString()}`
+    );
+    state.snapshot = data;
+    updateUrlRoom(data.room.code);
+
+    const maxFrame = Math.max(0, (data.frames?.length || 1) - 1);
+    state.frameIndex = keepFrame ? Math.min(state.frameIndex, maxFrame) : maxFrame;
+
+    renderHeaderAndTotals();
+    renderOvertakeFeed();
+    renderCurrentFrame();
+  } catch (err) {
+    if (state.roomCode !== 'DEMO-POLO') {
+      showToast(`${err.message} Přepínám na DEMO-POLO.`);
+      state.roomCode = 'DEMO-POLO';
+      return loadRaceSnapshot();
+    }
+    showToast(err.message);
+  }
+}
+
+function renderHeaderAndTotals() {
+  const snap = state.snapshot;
+  if (!snap) return;
+
+  els.roomTitle.textContent = `${snap.room.name} · ${snap.config.periodLabel}`;
+  els.roomCodeDisplay.textContent = snap.room.code;
+  els.arenaLayerTitle.textContent = `${snap.config.layerMeta.label} – Živý závod`;
+  els.arenaLayerDesc.textContent = snap.config.layerMeta.description;
+
+  els.teamLoadVal.textContent = `${Math.round(snap.teamTotals.load)} TSS`;
+  els.teamTimeVal.textContent = `${snap.teamTotals.time} h`;
+  els.teamDistVal.textContent = `${snap.teamTotals.distance} km`;
+
+  const maxFrame = Math.max(0, (snap.frames?.length || 1) - 1);
+  els.timelineSlider.max = String(maxFrame);
+  els.timelineSlider.value = String(state.frameIndex);
+
+  const count = snap.standings.length;
+  els.playerCountTag.textContent =
+    count === 1 ? '1 hráč' : count >= 2 && count <= 4 ? `${count} hráči` : `${count} hráčů`;
+  els.canvasEmpty.hidden = count > 0;
+}
+
+function renderCurrentFrame({ announceOvertakes = false } = {}) {
+  const snap = state.snapshot;
+  if (!snap) return;
+
+  const frames = snap.frames || [];
+  const frame = frames[state.frameIndex] || null;
+  const playerMap = new Map(snap.standings.map((p) => [p.id, p]));
+
+  let orderedPlayers = [];
+  let surgeIds = [];
+
+  if (frame && frame.entries.length > 0) {
+    orderedPlayers = frame.entries
+      .map((entry) => {
+        const base = playerMap.get(entry.playerId);
+        if (!base) return null;
+        return {
+          ...base,
+          rank: entry.rank,
+          currentValue: entry.value,
+          delta: entry.delta,
+          progress: entry.progress,
+        };
+      })
+      .filter(Boolean);
+
+    if (announceOvertakes && frame.overtakes && frame.overtakes.length > 0) {
+      const ev = frame.overtakes[0];
+      surgeIds = frame.overtakes.map((o) => o.playerId);
+      const passedText = ev.passedName ? ` předjel(a) ${ev.passedName}` : '';
+      showOvertakeBanner(`⚡ ${ev.playerName}${passedText} na ${ev.toRank}. místo!`);
+    }
+  } else {
+    orderedPlayers = snap.standings.map((p) => ({
+      ...p,
+      currentValue: p.score,
+      delta: 0,
+    }));
+  }
+
+  els.timelineSlider.value = String(state.frameIndex);
+  els.timelineDateLabel.textContent = frame ? formatFullDate(frame.date) : '–';
+
+  raceCanvas.setScene({
+    layer: state.layer,
+    metric: state.metric,
+    players: orderedPlayers,
+    selectedPlayerId: state.selectedPlayerId,
+    triggerSurgeIds: surgeIds,
+  });
+
+  renderStandingsList(orderedPlayers);
+}
+
+function renderStandingsList(players) {
+  const leaderVal = players.length > 0 ? players[0].currentValue : 0;
+
+  if (players.length === 0) {
+    els.standingsList.innerHTML =
+      '<li class="overtake-item">Zatím žádní hráči. Připoj se přes tlačítko nahoře.</li>';
+    return;
+  }
+
+  els.standingsList.innerHTML = players
+    .map((p, idx) => {
+      const rank = idx + 1;
+      const gap = rank === 1 ? 0 : Math.max(0, leaderVal - p.currentValue);
+      const gapText =
+        rank === 1 ? 'Lídr závodu' : `-${formatMetricValue(gap, state.metric)}`;
+      const selectedClass = p.id === state.selectedPlayerId ? 'is-selected' : '';
+      const rankClass = rank <= 3 ? `rank-${rank}` : '';
+
+      return `
+        <li class="standing-row ${selectedClass}" data-player-id="${escapeHtml(p.id)}">
+          <span class="rank-badge ${rankClass}">#${rank}</span>
+          <span class="cap-chip" style="background: ${escapeHtml(p.color)}">${escapeHtml(p.capNumber)}</span>
+          <div class="standing-info">
+            <div class="standing-name">${escapeHtml(p.name)}</div>
+            <div class="standing-meta">
+              <span>CTL ${p.wellness?.ctl ?? 0}</span>
+              <span>Série ${p.streak} d</span>
+            </div>
+          </div>
+          <div class="standing-score">
+            <div class="standing-val">${escapeHtml(formatMetricValue(p.currentValue, state.metric))}</div>
+            <div class="standing-gap">${escapeHtml(gapText)}</div>
+          </div>
+        </li>
+      `;
+    })
+    .join('');
+
+  els.standingsList.querySelectorAll('.standing-row').forEach((row) => {
+    row.addEventListener('click', () => {
+      openPlayerDrawer(row.dataset.playerId);
+    });
+  });
+}
+
+function renderOvertakeFeed() {
+  const overtakes = state.snapshot?.overtakes || [];
+  if (overtakes.length === 0) {
+    els.overtakeList.innerHTML =
+      '<li class="overtake-item"><span>Zatím bez změn pořadí v tomto období.</span></li>';
+    return;
+  }
+
+  const recent = [...overtakes].reverse().slice(0, 8);
+  els.overtakeList.innerHTML = recent
+    .map((ev) => {
+      const target = ev.passedName ? ` přes ${escapeHtml(ev.passedName)}` : '';
+      return `
+        <li class="overtake-item">
+          <span><strong>${escapeHtml(ev.playerName)}</strong> → ${ev.toRank}. místo${target}</span>
+          <span class="overtake-date">${formatShortDate(ev.date)}</span>
+        </li>
+      `;
+    })
+    .join('');
+}
+
+// Replay Controls
+function startReplay() {
+  const frames = state.snapshot?.frames || [];
+  if (frames.length <= 1) return;
+
+  if (state.frameIndex >= frames.length - 1) {
+    state.frameIndex = 0;
+  }
+
+  state.isPlaying = true;
+  els.playReplayBtn.textContent = '⏸ Pozastavit';
+
+  const step = () => {
+    if (!state.isPlaying) return;
+    renderCurrentFrame({ announceOvertakes: true });
+
+    if (state.frameIndex >= frames.length - 1) {
+      stopReplay();
+      return;
+    }
+
+    state.frameIndex += 1;
+    const baseMs = frames.length > 45 ? 190 : 320;
+    state.playTimer = setTimeout(step, Math.round(baseMs / state.playSpeed));
+  };
+
+  step();
+}
+
+function stopReplay() {
+  state.isPlaying = false;
+  clearTimeout(state.playTimer);
+  state.playTimer = null;
+  els.playReplayBtn.textContent = '▶ Přehrát průběh';
+}
+
+// Player Telemetry Drawer
+function openPlayerDrawer(playerId) {
+  const player = state.snapshot?.standings.find((p) => p.id === playerId);
+  if (!player) return;
+
+  state.selectedPlayerId = playerId;
+  renderCurrentFrame();
+
+  els.drawerCapNumber.textContent = player.capNumber || '1';
+  els.drawerCapNumber.style.background = player.color || '#0EA5E9';
+  els.drawerPlayerName.textContent = player.name;
+  els.drawerPlayerMeta.textContent = player.isDemo
+    ? 'Ukázkový hráč (Demo tým)'
+    : `${player.source === 'csv' ? 'CSV export' : 'Intervals.icu API'} · ${formatRelativeSync(player.lastSyncedAt)}`;
+
+  const totalLoad = Math.max(1, player.layerStats.all.load);
+  const layers = [
+    { key: 'water', label: 'Kanoepolo & Kajak', color: '#0EA5E9' },
+    { key: 'cycling', label: 'Cyklistika', color: '#FF5A36' },
+    { key: 'strength', label: 'Síla & Posilovna', color: '#F59E0B' },
+  ];
+
+  const layerBarsHtml = layers
+    .map((l) => {
+      const st = player.layerStats[l.key];
+      const pct = Math.min(100, Math.round((st.load / totalLoad) * 100));
+      return `
+        <div class="layer-bar-row">
+          <div class="layer-bar-head">
+            <span>${l.label}</span>
+            <strong>${st.load} TSS · ${st.time} h · ${st.distance} km</strong>
+          </div>
+          <div class="layer-bar-track">
+            <div class="layer-bar-fill" style="width: ${pct}%; background: ${l.color}"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const workoutsHtml =
+    player.recentWorkouts.length > 0
+      ? player.recentWorkouts
+          .map(
+            (w) => `
+          <li class="workout-item">
+            <div>
+              <div class="workout-name">${escapeHtml(w.name)}</div>
+              <div class="workout-sub">${formatFullDate(w.date)} · ${w.hours} h${w.km > 0 ? ` · ${w.km} km` : ''}</div>
+            </div>
+            <span class="workout-load">${w.load} TSS</span>
+          </li>
+        `
+          )
+          .join('')
+      : '<li class="overtake-item">Žádné tréninky v této vrstvě za vybrané období.</li>';
+
+  const stravaNote =
+    player.omittedStravaCount > 0
+      ? `<p class="field-hint">Pozn.: ${player.omittedStravaCount} aktivit ze Stravy nebylo vráceno přes API (omezení Stravy). Pro kompletní data lze nahrát CSV export.</p>`
+      : '';
+
+  els.drawerBody.innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-box">
+        <span class="kpi-label">Kondice (CTL)</span>
+        <strong class="kpi-value">${player.wellness?.ctl ?? 0}</strong>
+      </div>
+      <div class="kpi-box">
+        <span class="kpi-label">Únava (ATL)</span>
+        <strong class="kpi-value">${player.wellness?.atl ?? 0}</strong>
+      </div>
+      <div class="kpi-box">
+        <span class="kpi-label">Forma (TSB)</span>
+        <strong class="kpi-value">${player.wellness?.tsb ?? 0}</strong>
+      </div>
+    </div>
+
+    <div>
+      <h3>Rozdělení podle vrstev (${escapeHtml(state.snapshot.config.periodLabel)})</h3>
+      <div class="layer-breakdown">${layerBarsHtml}</div>
+    </div>
+
+    <div>
+      <h3>Poslední tréninky ve vrstvě</h3>
+      <ul class="workout-list">${workoutsHtml}</ul>
+    </div>
+    ${stravaNote}
+  `;
+
+  const savedToken = getSavedPlayerToken(state.roomCode, player.id);
+  els.drawerFooter.innerHTML = savedToken
+    ? `<span class="field-hint">Tvůj připojený účet</span>
+       <button type="button" class="btn btn-danger" id="leaveRaceBtn">Odebrat z místnosti</button>`
+    : `<span class="field-hint">Pořadí #${player.rank} · Série ${player.streak} dnů</span>`;
+
+  const leaveBtn = document.getElementById('leaveRaceBtn');
+  if (leaveBtn) {
+    leaveBtn.addEventListener('click', async () => {
+      try {
+        await apiFetch(
+          `/api/rooms/${encodeURIComponent(state.roomCode)}/players/${encodeURIComponent(player.id)}`,
+          {
+            method: 'DELETE',
+            headers: { 'x-player-token': savedToken },
+          }
+        );
+        removeSavedPlayerToken(state.roomCode, player.id);
+        closePlayerDrawer();
+        showToast('Účet byl odebrán z místnosti.');
+        await loadRaceSnapshot();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  els.playerDrawerBackdrop.hidden = false;
+}
+
+function closePlayerDrawer() {
+  els.playerDrawerBackdrop.hidden = true;
+  state.selectedPlayerId = null;
+  renderCurrentFrame();
+}
+
+// Join Modal
+function initColorPicker() {
+  els.colorPickerRow.innerHTML = COLOR_OPTIONS.map(
+    (c, idx) => `
+    <button
+      type="button"
+      class="color-swatch-btn ${idx === 0 ? 'is-selected' : ''}"
+      style="background: ${c}"
+      data-color="${c}"
+      aria-label="Barva ${c}"
+    ></button>
+  `
+  ).join('');
+
+  els.colorPickerRow.querySelectorAll('.color-swatch-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.joinColor = btn.dataset.color;
+      els.colorPickerRow
+        .querySelectorAll('.color-swatch-btn')
+        .forEach((b) => b.classList.toggle('is-selected', b === btn));
+    });
+  });
+}
+
+function openJoinModal() {
+  els.joinError.hidden = true;
+  els.joinModalBackdrop.hidden = false;
+}
+
+function closeJoinModal() {
+  els.joinModalBackdrop.hidden = true;
+}
+
+// Room Modal
+async function openRoomModal() {
+  els.roomError.hidden = true;
+  els.roomModalBackdrop.hidden = false;
+  try {
+    const data = await apiFetch('/api/rooms');
+    els.roomList.innerHTML = data.rooms
+      .map(
+        (r) => `
+        <li class="room-list-item" data-room-code="${escapeHtml(r.code)}">
+          <div>
+            <strong>${escapeHtml(r.name)}</strong>
+            <div class="workout-sub">${r.playerCount} hráčů${r.isDemo ? ' · Ukázková liga' : ''}</div>
+          </div>
+          <span class="room-pill-code">${escapeHtml(r.code)}</span>
+        </li>
+      `
+      )
+      .join('');
+
+    els.roomList.querySelectorAll('.room-list-item').forEach((item) => {
+      item.addEventListener('click', () => {
+        state.roomCode = item.dataset.roomCode;
+        els.roomModalBackdrop.hidden = true;
+        loadRaceSnapshot();
+      });
+    });
+  } catch (err) {
+    els.roomError.textContent = err.message;
+    els.roomError.hidden = false;
+  }
+}
+
+// Event Listeners
+els.layerTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    state.layer = tab.dataset.layer;
+    els.layerTabs.forEach((t) => {
+      const active = t === tab;
+      t.classList.toggle('is-active', active);
+      t.setAttribute('aria-selected', String(active));
+    });
+    loadRaceSnapshot();
+  });
+});
+
+els.periodBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.period = btn.dataset.period;
+    els.periodBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+    loadRaceSnapshot();
+  });
+});
+
+els.metricSelect.addEventListener('change', () => {
+  state.metric = els.metricSelect.value;
+  loadRaceSnapshot();
+});
+
+els.playReplayBtn.addEventListener('click', () => {
+  if (state.isPlaying) stopReplay();
+  else startReplay();
+});
+
+els.speedToggleBtn.addEventListener('click', () => {
+  state.playSpeed = state.playSpeed === 1 ? 2 : state.playSpeed === 2 ? 4 : 1;
+  els.speedToggleBtn.textContent = `${state.playSpeed}×`;
+});
+
+els.timelineSlider.addEventListener('input', () => {
+  stopReplay();
+  state.frameIndex = Number(els.timelineSlider.value);
+  renderCurrentFrame();
+});
+
+els.syncRoomBtn.addEventListener('click', async () => {
+  els.syncRoomBtn.disabled = true;
+  els.syncDot.classList.add('is-syncing');
+  try {
+    const res = await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/sync`, {
+      method: 'POST',
+    });
+    await loadRaceSnapshot({ keepFrame: false });
+    if (res.syncedCount > 0) {
+      showToast(`Synchronizováno ${res.syncedCount} účtů z Intervals.icu.`);
+    } else {
+      showToast('V místnosti zatím nejsou žádní hráči připojení přes API (pouze demo / CSV).');
+    }
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    els.syncRoomBtn.disabled = false;
+    els.syncDot.classList.remove('is-syncing');
+  }
+});
+
+els.copyInviteBtn.addEventListener('click', async () => {
+  const url = `${window.location.origin}/?room=${encodeURIComponent(state.roomCode)}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast(`Odkaz do místnosti ${state.roomCode} zkopírován!`);
+  } catch {
+    showToast(`Sdílej kód místnosti: ${state.roomCode}`);
+  }
+});
+
+els.openJoinBtn.addEventListener('click', openJoinModal);
+els.emptyJoinBtn.addEventListener('click', openJoinModal);
+els.closeJoinModalBtn.addEventListener('click', closeJoinModal);
+els.cancelJoinBtn.addEventListener('click', closeJoinModal);
+els.joinModalBackdrop.addEventListener('click', (e) => {
+  if (e.target === els.joinModalBackdrop) closeJoinModal();
+});
+
+els.joinTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    state.joinMode = tab.dataset.joinMode;
+    els.joinTabs.forEach((t) => t.classList.toggle('is-active', t === tab));
+    els.apiFieldsSection.hidden = state.joinMode !== 'api';
+    els.csvFieldsSection.hidden = state.joinMode !== 'csv';
+    els.joinError.hidden = true;
+  });
+});
+
+els.joinForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  els.joinError.hidden = true;
+  els.submitJoinBtn.disabled = true;
+  els.submitJoinBtn.textContent = 'Připojuji a stahuji data…';
+
+  try {
+    const payload = {
+      mode: state.joinMode,
+      name: els.joinName.value.trim(),
+      capNumber: els.joinCap.value.trim() || '1',
+      color: state.joinColor,
+    };
+
+    if (state.joinMode === 'api') {
+      payload.athleteId = els.joinAthleteId.value.trim() || '0';
+      payload.apiKey = els.joinApiKey.value.trim();
+      if (!payload.apiKey) {
+        throw new Error('Zadej prosím svůj Intervals.icu API klíč.');
+      }
+    } else {
+      const file = els.joinCsvFile.files?.[0];
+      if (!file) {
+        throw new Error('Vyber prosím CSV soubor stažený z Intervals.icu.');
+      }
+      if (!payload.name) {
+        throw new Error('Zadej prosím své jméno nebo přezdívku.');
+      }
+      payload.csvText = await file.text();
+    }
+
+    const res = await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/join`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    savePlayerToken(state.roomCode, res.player.id, res.playerToken);
+    els.joinApiKey.value = '';
+    closeJoinModal();
+    await loadRaceSnapshot();
+
+    const stravaInfo =
+      res.player.omittedStravaCount > 0
+        ? ` (${res.player.omittedStravaCount} ze Stravy přeskočeno)`
+        : '';
+    showToast(`Vítej na startu, ${res.player.name}! Načteno ${res.player.activityCount} tréninků${stravaInfo}.`);
+  } catch (err) {
+    els.joinError.textContent = err.message;
+    els.joinError.hidden = false;
+  } finally {
+    els.submitJoinBtn.disabled = false;
+    els.submitJoinBtn.textContent = 'Připojit a vyrazit na trať';
+  }
+});
+
+els.roomSwitchBtn.addEventListener('click', openRoomModal);
+els.closeRoomModalBtn.addEventListener('click', () => {
+  els.roomModalBackdrop.hidden = true;
+});
+els.roomModalBackdrop.addEventListener('click', (e) => {
+  if (e.target === els.roomModalBackdrop) els.roomModalBackdrop.hidden = true;
+});
+
+els.enterCodeForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = els.enterRoomCodeInput.value.trim().toUpperCase();
+  if (!code) return;
+  els.roomError.hidden = true;
+  try {
+    await apiFetch(`/api/rooms/${encodeURIComponent(code)}/race`);
+    state.roomCode = code;
+    els.roomModalBackdrop.hidden = true;
+    els.enterRoomCodeInput.value = '';
+    await loadRaceSnapshot();
+  } catch (err) {
+    els.roomError.textContent = err.message;
+    els.roomError.hidden = false;
+  }
+});
+
+els.createRoomForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  els.roomError.hidden = true;
+  try {
+    const res = await apiFetch('/api/rooms', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: els.newRoomName.value.trim(),
+        code: els.newRoomCode.value.trim(),
+      }),
+    });
+    state.roomCode = res.room.code;
+    els.newRoomName.value = '';
+    els.newRoomCode.value = '';
+    els.roomModalBackdrop.hidden = true;
+    await loadRaceSnapshot();
+    showToast(`Týmová místnost ${res.room.code} vytvořena! Pošli kód spoluhráčům.`);
+  } catch (err) {
+    els.roomError.textContent = err.message;
+    els.roomError.hidden = false;
+  }
+});
+
+els.closeDrawerBtn.addEventListener('click', closePlayerDrawer);
+els.playerDrawerBackdrop.addEventListener('click', (e) => {
+  if (e.target === els.playerDrawerBackdrop) closePlayerDrawer();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeJoinModal();
+    closePlayerDrawer();
+    els.roomModalBackdrop.hidden = true;
+  }
+});
+
+// Boot
+initColorPicker();
+loadRaceSnapshot();

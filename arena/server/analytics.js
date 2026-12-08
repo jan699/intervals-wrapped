@@ -1,0 +1,519 @@
+/**
+ * Sport layer classification & race timeline analytics engine for Intervals Arena.
+ */
+
+export const SPORT_LAYERS = {
+  water: {
+    id: 'water',
+    label: 'Kanoepolo & Kajak',
+    shortLabel: 'Voda',
+    accent: '#0EA5E9',
+    description: 'Kanoepolo, kajak, pádlování, veslování a vodní trenažér',
+  },
+  cycling: {
+    id: 'cycling',
+    label: 'Cyklistika',
+    shortLabel: 'Kolo',
+    accent: '#FF5A36',
+    description: 'Silnice, gravel, MTB i trenažér / Zwift',
+  },
+  strength: {
+    id: 'strength',
+    label: 'Síla & Posilovna',
+    shortLabel: 'Síla',
+    accent: '#F59E0B',
+    description: 'Posilovna, CrossFit, funkční trénink, lezení a mobilita',
+  },
+  all: {
+    id: 'all',
+    label: 'Celkový závod',
+    shortLabel: 'Vše',
+    accent: '#10B981',
+    description: 'Kombinace všech sportů (voda, kolo, síla, běh a ostatní)',
+  },
+};
+
+export const METRICS = {
+  load: { id: 'load', label: 'Tréninková zátěž (Load)', shortLabel: 'Load', unit: 'TSS' },
+  time: { id: 'time', label: 'Čas tréninku', shortLabel: 'Čas', unit: 'h' },
+  distance: { id: 'distance', label: 'Vzdálenost', shortLabel: 'Vzdálenost', unit: 'km' },
+  ctl: { id: 'ctl', label: 'Kondice (CTL)', shortLabel: 'CTL', unit: 'CTL' },
+  sessions: { id: 'sessions', label: 'Počet tréninků', shortLabel: 'Tréninky', unit: '×' },
+};
+
+const WATER_TYPES = new Set([
+  'Kayaking',
+  'CanoePolo',
+  'Canoeing',
+  'StandUpPaddling',
+  'Rowing',
+  'VirtualRow',
+]);
+
+const CYCLING_TYPES = new Set([
+  'Ride',
+  'VirtualRide',
+  'GravelRide',
+  'MountainBikeRide',
+  'EBikeRide',
+  'EMountainBikeRide',
+  'Velomobile',
+  'Handcycle',
+]);
+
+const STRENGTH_TYPES = new Set([
+  'WeightTraining',
+  'Crossfit',
+  'Workout',
+  'Yoga',
+  'Pilates',
+  'RockClimbing',
+  'HighIntensityIntervalTraining',
+]);
+
+/**
+ * Classifies an Intervals.icu activity into one of the primary race layers:
+ * 'water' | 'cycling' | 'strength' | 'other'
+ */
+export function classifySportLayer(rawType, rawName = '') {
+  const type = String(rawType || '').trim();
+  const typeLower = type.toLowerCase();
+  const nameLower = String(rawName || '').toLowerCase();
+
+  if (
+    WATER_TYPES.has(type) ||
+    /kayak|kajak|canoe|kanoe|paddle|pádlo|polo|row|vesl|sup|vodn/.test(typeLower) ||
+    /kanoepolo|canoe\s*polo|kajak|kayak|pádl|ergometr|na\s*vodě/.test(nameLower)
+  ) {
+    return 'water';
+  }
+
+  if (
+    CYCLING_TYPES.has(type) ||
+    /ride|cycl|bike|gravel|mtb|kolo|zwift/.test(typeLower) ||
+    /zwift|cyklo|silnička|trenažér|na\s*kole/.test(nameLower)
+  ) {
+    return 'cycling';
+  }
+
+  if (
+    STRENGTH_TYPES.has(type) ||
+    /weight|strength|gym|crossfit|hiit|climb|boulder|yoga|pilates|síla|posilov/.test(typeLower) ||
+    /posilov|síla|gym|core|kruhák|činky|boulder|lezení|mobilita/.test(nameLower)
+  ) {
+    return 'strength';
+  }
+
+  return 'other';
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+export function formatIsoDate(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+export function parseIsoDate(str) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(str || ''));
+  if (!match) return null;
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+}
+
+export function getPeriodRange(period, referenceDate = new Date()) {
+  const end = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  const start = new Date(end);
+
+  if (period === '7d') {
+    start.setDate(start.getDate() - 6);
+    return { oldest: formatIsoDate(start), newest: formatIsoDate(end), label: 'Posledních 7 dní' };
+  }
+  if (period === '90d') {
+    start.setDate(start.getDate() - 89);
+    return { oldest: formatIsoDate(start), newest: formatIsoDate(end), label: 'Posledních 90 dní' };
+  }
+  if (period === 'season') {
+    const seasonStart = new Date(end.getFullYear(), 0, 1);
+    return {
+      oldest: formatIsoDate(seasonStart),
+      newest: formatIsoDate(end),
+      label: `Sezóna ${end.getFullYear()}`,
+    };
+  }
+
+  // Default: 30d
+  start.setDate(start.getDate() - 29);
+  return { oldest: formatIsoDate(start), newest: formatIsoDate(end), label: 'Posledních 30 dní' };
+}
+
+function buildDateAxis(oldest, newest) {
+  const start = parseIsoDate(oldest);
+  const end = parseIsoDate(newest);
+  if (!start || !end || start > end) return [];
+
+  const dates = [];
+  const cursor = new Date(start);
+  while (cursor <= end) {
+    dates.push(formatIsoDate(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return dates;
+}
+
+function extractActivityLoad(a) {
+  const load = Number(a.icu_training_load ?? a.training_load ?? a.load ?? 0);
+  if (Number.isFinite(load) && load > 0) return load;
+  // Fallback estimate: ~45 load per hour if Intervals has no HR/power load
+  const sec = Number(a.moving_time ?? a.elapsed_time ?? 0);
+  if (Number.isFinite(sec) && sec > 0) {
+    return Math.round((sec / 3600) * 42);
+  }
+  return 0;
+}
+
+function extractActivityHours(a) {
+  const sec = Number(a.moving_time ?? a.elapsed_time ?? 0);
+  return Number.isFinite(sec) && sec > 0 ? sec / 3600 : 0;
+}
+
+function extractActivityKm(a) {
+  const meters = Number(a.distance ?? 0);
+  return Number.isFinite(meters) && meters > 0 ? meters / 1000 : 0;
+}
+
+function computeStreak(activeDateSet, endDateStr) {
+  const end = parseIsoDate(endDateStr);
+  if (!end) return 0;
+
+  let streak = 0;
+  const cursor = new Date(end);
+  // Allow streak to continue if user hasn't logged today yet but trained yesterday
+  if (!activeDateSet.has(formatIsoDate(cursor))) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  while (activeDateSet.has(formatIsoDate(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+/**
+ * Builds the full race state for a room:
+ * - Current standings with rank, score, gap to leader, layer breakdown, wellness (CTL/ATL/TSB)
+ * - Day-by-day cumulative frames for smooth animated race replay & overtaking
+ * - Detected overtake events across the period
+ */
+export function buildRaceSnapshot(room, options = {}) {
+  const layer = SPORT_LAYERS[options.layer] ? options.layer : 'water';
+  const metric = METRICS[options.metric] ? options.metric : 'load';
+  const period = ['7d', '30d', '90d', 'season'].includes(options.period) ? options.period : '30d';
+  const referenceDate = options.referenceDate ? new Date(options.referenceDate) : new Date();
+
+  const { oldest, newest, label: periodLabel } = getPeriodRange(period, referenceDate);
+  const dates = buildDateAxis(oldest, newest);
+  const players = Array.isArray(room.players) ? room.players : [];
+
+  // Per-player precomputation
+  const playerSummaries = players.map((player) => {
+    const rawActivities = Array.isArray(player.activities) ? player.activities : [];
+    const rawWellness = Array.isArray(player.wellness) ? player.wellness : [];
+
+    const periodActivities = rawActivities.filter((a) => {
+      const d = String(a.date || a.start_date_local || '').slice(0, 10);
+      return d >= oldest && d <= newest;
+    });
+
+    const layerStats = {
+      water: { load: 0, time: 0, distance: 0, sessions: 0 },
+      cycling: { load: 0, time: 0, distance: 0, sessions: 0 },
+      strength: { load: 0, time: 0, distance: 0, sessions: 0 },
+      other: { load: 0, time: 0, distance: 0, sessions: 0 },
+      all: { load: 0, time: 0, distance: 0, sessions: 0 },
+    };
+
+    const dailyMap = new Map();
+    const activeDates = new Set();
+
+    for (const act of periodActivities) {
+      const day = String(act.date || act.start_date_local || '').slice(0, 10);
+      const actLayer = act.layer || classifySportLayer(act.type, act.name);
+      const load = extractActivityLoad(act);
+      const hours = extractActivityHours(act);
+      const km = extractActivityKm(act);
+
+      layerStats.all.load += load;
+      layerStats.all.time += hours;
+      layerStats.all.distance += km;
+      layerStats.all.sessions += 1;
+
+      const bucket = layerStats[actLayer] || layerStats.other;
+      bucket.load += load;
+      bucket.time += hours;
+      bucket.distance += km;
+      bucket.sessions += 1;
+
+      if (layer === 'all' || actLayer === layer) {
+        activeDates.add(day);
+        const cur = dailyMap.get(day) || { load: 0, time: 0, distance: 0, sessions: 0 };
+        cur.load += load;
+        cur.time += hours;
+        cur.distance += km;
+        cur.sessions += 1;
+        dailyMap.set(day, cur);
+      }
+    }
+
+    // Wellness map for CTL/ATL
+    const wellnessByDay = new Map();
+    let latestWellness = null;
+    const sortedWellness = [...rawWellness]
+      .filter((w) => w && (w.id || w.date))
+      .sort((a, b) => String(a.id || a.date).localeCompare(String(b.id || b.date)));
+
+    for (const w of sortedWellness) {
+      const day = String(w.id || w.date).slice(0, 10);
+      wellnessByDay.set(day, {
+        ctl: Number(w.ctl || 0),
+        atl: Number(w.atl || 0),
+      });
+      if (day <= newest) {
+        latestWellness = {
+          date: day,
+          ctl: Math.round((Number(w.ctl || 0)) * 10) / 10,
+          atl: Math.round((Number(w.atl || 0)) * 10) / 10,
+          tsb: Math.round((Number(w.ctl || 0) - Number(w.atl || 0)) * 10) / 10,
+        };
+      }
+    }
+
+    // Build daily cumulative values
+    const dailySeries = [];
+    let runningTotal = 0;
+    let lastKnownCtl = 0;
+
+    // Seed lastKnownCtl from wellness right before oldest
+    for (const w of sortedWellness) {
+      const day = String(w.id || w.date).slice(0, 10);
+      if (day < oldest && Number.isFinite(Number(w.ctl))) {
+        lastKnownCtl = Number(w.ctl);
+      }
+    }
+
+    for (const day of dates) {
+      const dayData = dailyMap.get(day) || { load: 0, time: 0, distance: 0, sessions: 0 };
+      const well = wellnessByDay.get(day);
+      if (well && well.ctl > 0) {
+        lastKnownCtl = well.ctl;
+      }
+
+      let dailyDelta = 0;
+      let cumulative = 0;
+
+      if (metric === 'ctl') {
+        const prev = dailySeries.length > 0 ? dailySeries[dailySeries.length - 1].value : lastKnownCtl;
+        cumulative = Math.round(lastKnownCtl * 10) / 10;
+        dailyDelta = Math.round((cumulative - prev) * 10) / 10;
+      } else {
+        dailyDelta = dayData[metric] || 0;
+        runningTotal += dailyDelta;
+        cumulative = Math.round(runningTotal * 100) / 100;
+      }
+
+      dailySeries.push({
+        date: day,
+        value: cumulative,
+        delta: Math.round(dailyDelta * 100) / 100,
+      });
+    }
+
+    // Recent workouts in current layer
+    const recentWorkouts = periodActivities
+      .filter((a) => layer === 'all' || (a.layer || classifySportLayer(a.type, a.name)) === layer)
+      .sort((a, b) => String(b.date || b.start_date_local).localeCompare(String(a.date || a.start_date_local)))
+      .slice(0, 6)
+      .map((a) => ({
+        date: String(a.date || a.start_date_local || '').slice(0, 10),
+        name: a.name || a.type || 'Trénink',
+        type: a.type || 'Workout',
+        layer: a.layer || classifySportLayer(a.type, a.name),
+        load: Math.round(extractActivityLoad(a)),
+        hours: Math.round(extractActivityHours(a) * 100) / 100,
+        km: Math.round(extractActivityKm(a) * 10) / 10,
+      }));
+
+    // Dominant sport layer
+    const dominantLayer = ['water', 'cycling', 'strength'].reduce(
+      (best, key) => (layerStats[key].load > layerStats[best].load ? key : best),
+      'water'
+    );
+
+    const finalValue = dailySeries.length > 0 ? dailySeries[dailySeries.length - 1].value : 0;
+
+    return {
+      id: player.id,
+      name: player.name,
+      capNumber: player.capNumber || '1',
+      color: player.color || '#0EA5E9',
+      source: player.source || 'api',
+      isDemo: Boolean(player.isDemo),
+      lastSyncedAt: player.lastSyncedAt || null,
+      omittedStravaCount: player.omittedStravaCount || 0,
+      score: Math.round(finalValue * 10) / 10,
+      streak: computeStreak(activeDates, newest),
+      dominantLayer,
+      wellness: latestWellness || { ctl: 0, atl: 0, tsb: 0 },
+      layerStats: {
+        water: {
+          load: Math.round(layerStats.water.load),
+          time: Math.round(layerStats.water.time * 10) / 10,
+          distance: Math.round(layerStats.water.distance * 10) / 10,
+          sessions: layerStats.water.sessions,
+        },
+        cycling: {
+          load: Math.round(layerStats.cycling.load),
+          time: Math.round(layerStats.cycling.time * 10) / 10,
+          distance: Math.round(layerStats.cycling.distance * 10) / 10,
+          sessions: layerStats.cycling.sessions,
+        },
+        strength: {
+          load: Math.round(layerStats.strength.load),
+          time: Math.round(layerStats.strength.time * 10) / 10,
+          distance: Math.round(layerStats.strength.distance * 10) / 10,
+          sessions: layerStats.strength.sessions,
+        },
+        all: {
+          load: Math.round(layerStats.all.load),
+          time: Math.round(layerStats.all.time * 10) / 10,
+          distance: Math.round(layerStats.all.distance * 10) / 10,
+          sessions: layerStats.all.sessions,
+        },
+      },
+      recentWorkouts,
+      dailySeries,
+    };
+  });
+
+  // Sort final standings
+  const sortedPlayers = [...playerSummaries].sort(
+    (a, b) => b.score - a.score || b.layerStats.all.load - a.layerStats.all.load || a.name.localeCompare(b.name, 'cs')
+  );
+  const leaderScore = sortedPlayers.length > 0 ? Math.max(sortedPlayers[0].score, 0.0001) : 1;
+
+  const standings = sortedPlayers.map((p, idx) => ({
+    ...p,
+    rank: idx + 1,
+    gapToLeader: idx === 0 ? 0 : Math.round((sortedPlayers[0].score - p.score) * 10) / 10,
+    progress: sortedPlayers[0].score > 0 ? Math.min(1, Math.max(0, p.score / leaderScore)) : 0,
+  }));
+
+  // Build day-by-day replay timeline & detect overtakes
+  const frames = [];
+  const overtakes = [];
+  const prevRanks = new Map();
+
+  for (let i = 0; i < dates.length; i += 1) {
+    const date = dates[i];
+    const dayRows = playerSummaries.map((p) => {
+      const point = p.dailySeries[i] || { value: 0, delta: 0 };
+      return {
+        playerId: p.id,
+        name: p.name,
+        value: Math.round(point.value * 10) / 10,
+        delta: Math.round(point.delta * 10) / 10,
+      };
+    });
+
+    dayRows.sort((a, b) => b.value - a.value || a.name.localeCompare(b.name, 'cs'));
+    const frameMax = dayRows.length > 0 ? Math.max(dayRows[0].value, 0) : 0;
+    // Blend frame max with overall leader score so boats advance down the course naturally
+    const denom = Math.max(leaderScore, frameMax, 1);
+
+    const frameOvertakes = [];
+    const entries = dayRows.map((row, idx) => {
+      const rank = idx + 1;
+      const prevRank = prevRanks.get(row.playerId);
+
+      if (prevRank !== undefined && rank < prevRank && row.value > 0) {
+        const passed = dayRows[idx + 1];
+        const event = {
+          date,
+          frameIndex: i,
+          playerId: row.playerId,
+          playerName: row.name,
+          fromRank: prevRank,
+          toRank: rank,
+          passedName: passed ? passed.name : null,
+          value: row.value,
+        };
+        overtakes.push(event);
+        frameOvertakes.push(event);
+      }
+
+      prevRanks.set(row.playerId, rank);
+      return {
+        playerId: row.playerId,
+        rank,
+        value: row.value,
+        delta: row.delta,
+        progress: row.value > 0 ? Math.min(1, row.value / denom) : 0,
+      };
+    });
+
+    frames.push({
+      date,
+      entries,
+      overtakes: frameOvertakes,
+    });
+  }
+
+  // Strip dailySeries from standings payload to keep response compact
+  const compactStandings = standings.map(({ dailySeries, ...rest }) => rest);
+
+  // Team totals for the selected layer
+  const teamTotals = compactStandings.reduce(
+    (acc, p) => {
+      const ls = p.layerStats[layer] || p.layerStats.all;
+      acc.load += ls.load;
+      acc.time += ls.time;
+      acc.distance += ls.distance;
+      acc.sessions += ls.sessions;
+      return acc;
+    },
+    { load: 0, time: 0, distance: 0, sessions: 0 }
+  );
+
+  return {
+    room: {
+      code: room.code,
+      name: room.name,
+      createdAt: room.createdAt,
+      isDemo: Boolean(room.isDemo),
+      playerCount: players.length,
+    },
+    config: {
+      layer,
+      layerMeta: SPORT_LAYERS[layer],
+      metric,
+      metricMeta: METRICS[metric],
+      period,
+      periodLabel,
+      oldest,
+      newest,
+    },
+    teamTotals: {
+      load: Math.round(teamTotals.load),
+      time: Math.round(teamTotals.time * 10) / 10,
+      distance: Math.round(teamTotals.distance * 10) / 10,
+      sessions: teamTotals.sessions,
+    },
+    standings: compactStandings,
+    frames,
+    overtakes: overtakes.slice(-24),
+  };
+}
