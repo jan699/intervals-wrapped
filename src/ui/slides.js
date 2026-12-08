@@ -126,6 +126,25 @@ export function getSlides(wrapped, state = {}) {
           </p>
 
           <div class="metric-duo anim-up" style="--d: 240ms">
+            ${
+              wrapped.isWaterFocused || (wrapped.water?.sessions > 0 && wrapped.totals.elevationM < 5000)
+                ? `
+            <div class="metric-tile">
+              <div class="metric-tile__label">NA VODĚ (KAJAK)</div>
+              <div class="metric-tile__val mono-num">${fmtInt(wrapped.water.hours)} h</div>
+              <div class="metric-tile__sub">${wrapped.water.sessions} tréninků · ${wrapped.water.sharePct} % roku</div>
+            </div>
+            <div class="metric-tile">
+              <div class="metric-tile__label">VZDÁLENOST</div>
+              <div class="metric-tile__val mono-num">${fmtInt(wrapped.totals.distanceKm)} km</div>
+              <div class="metric-tile__sub">${
+                wrapped.water.distanceKm >= 20
+                  ? `z toho ${fmtInt(wrapped.water.distanceKm)} km na vodě`
+                  : `≈ ${fmtDec1(wrapped.equivalents.marathons)} maratonů`
+              }</div>
+            </div>
+            `
+                : `
             <div class="metric-tile">
               <div class="metric-tile__label">VZDÁLENOST</div>
               <div class="metric-tile__val mono-num">${fmtInt(wrapped.totals.distanceKm)} km</div>
@@ -136,6 +155,8 @@ export function getSlides(wrapped, state = {}) {
               <div class="metric-tile__val mono-num">${fmtInt(wrapped.totals.elevationM)} m</div>
               <div class="metric-tile__sub">≈ ${fmtDec1(wrapped.equivalents.snezkaCount)}× na Sněžku</div>
             </div>
+            `
+            }
           </div>
 
           ${
@@ -306,32 +327,46 @@ export function getSlides(wrapped, state = {}) {
       themeClass: 'slide--terracotta',
       render: () => {
         const { records } = wrapped;
+        const showWaterRecord =
+          records.longestWater &&
+          (wrapped.isWaterFocused || !records.highestElevation || records.highestElevation.elevationM < 300);
+
         const rows = [
           records.longestTime && {
-            tag: 'NEJDELŠÍ ČAS',
+            tag: 'NEJDELŠÍ TRÉNINK',
             metric: fmtDuration(records.longestTime.movingSec),
             name: records.longestTime.name,
             meta: `${records.longestTime.sport} · ${fmtDateCz(records.longestTime.date)}`,
           },
+          showWaterRecord &&
+            records.longestWater.name !== records.longestTime?.name && {
+              tag: 'NEJDELŠÍ NA VODĚ',
+              metric: fmtDuration(records.longestWater.movingSec),
+              name: records.longestWater.name,
+              meta: `${records.longestWater.sport} · ${fmtDateCz(records.longestWater.date)}`,
+            },
           records.longestDistance && {
             tag: 'NEJDELŠÍ TRASA',
             metric: `${fmtDec1(records.longestDistance.distanceKm)} km`,
             name: records.longestDistance.name,
             meta: `${records.longestDistance.sport} · ${fmtDateCz(records.longestDistance.date)}`,
           },
-          records.highestElevation && {
-            tag: 'NEJVĚTŠÍ PŘEVÝŠENÍ',
-            metric: `${fmtInt(records.highestElevation.elevationM)} m`,
-            name: records.highestElevation.name,
-            meta: `${records.highestElevation.sport} · ${fmtDateCz(records.highestElevation.date)}`,
-          },
+          !showWaterRecord &&
+            records.highestElevation && {
+              tag: 'NEJVĚTŠÍ PŘEVÝŠENÍ',
+              metric: `${fmtInt(records.highestElevation.elevationM)} m`,
+              name: records.highestElevation.name,
+              meta: `${records.highestElevation.sport} · ${fmtDateCz(records.highestElevation.date)}`,
+            },
           records.hardestLoad && {
             tag: 'NEJTĚŽŠÍ TRÉNINK',
             metric: `${fmtInt(records.hardestLoad.load)} TSS`,
             name: records.hardestLoad.name,
             meta: `${records.hardestLoad.sport} · ${fmtDateCz(records.hardestLoad.date)}`,
           },
-        ].filter(Boolean);
+        ]
+          .filter(Boolean)
+          .slice(0, 4);
 
         return `
           <div class="slide-body">
@@ -384,6 +419,23 @@ export function getSlides(wrapped, state = {}) {
           </div>
 
           <div class="equiv-box anim-up" style="--d: 370ms">
+            ${
+              wrapped.isWaterFocused || wrapped.water?.sessions > 0
+                ? `
+            <div class="equiv-item">
+              <span class="mono-num equiv-item__val">${fmtInt(wrapped.equivalents.poloMatches)}×</span>
+              <span class="equiv-item__lbl">zápas kanoepola</span>
+            </div>
+            <div class="equiv-item">
+              <span class="mono-num equiv-item__val">${fmtDec1(wrapped.equivalents.vltavaTrips)}×</span>
+              <span class="equiv-item__lbl">délka Vltavy</span>
+            </div>
+            <div class="equiv-item">
+              <span class="mono-num equiv-item__val">${fmtDec1(wrapped.equivalents.fullDaysMoving)}</span>
+              <span class="equiv-item__lbl">dnů nonstop</span>
+            </div>
+            `
+                : `
             <div class="equiv-item">
               <span class="mono-num equiv-item__val">${fmtDec1(wrapped.equivalents.everestCount)}×</span>
               <span class="equiv-item__lbl">Mount Everest</span>
@@ -396,6 +448,8 @@ export function getSlides(wrapped, state = {}) {
               <span class="mono-num equiv-item__val">${fmtDec1(wrapped.equivalents.fullDaysMoving)}</span>
               <span class="equiv-item__lbl">dnů nonstop</span>
             </div>
+            `
+            }
           </div>
         </div>
       `,
@@ -404,7 +458,10 @@ export function getSlides(wrapped, state = {}) {
       id: 'summary',
       title: 'Souhrnná karta',
       themeClass: 'slide--carbon',
-      render: () => `
+      render: () => {
+        const showWaterMetric =
+          wrapped.isWaterFocused || (wrapped.water?.sessions > 0 && wrapped.totals.elevationM < 5000);
+        return `
         <div class="slide-body slide-body--summary">
           <div class="slide-eyebrow anim-up" style="--d: 0ms">07 / SDÍLEJ SVŮJ ROK</div>
 
@@ -418,16 +475,16 @@ export function getSlides(wrapped, state = {}) {
 
             <div class="poster-preview__grid">
               <div class="poster-mini">
-                <span>ČAS</span>
+                <span>ČAS CELKEM</span>
                 <strong class="mono-num">${fmtInt(wrapped.totals.hours)} h</strong>
+              </div>
+              <div class="poster-mini">
+                <span>${showWaterMetric ? 'NA VODĚ' : 'PŘEVÝŠENÍ'}</span>
+                <strong class="mono-num">${showWaterMetric ? `${fmtInt(wrapped.water.hours)} h` : `${fmtInt(wrapped.totals.elevationM)} m`}</strong>
               </div>
               <div class="poster-mini">
                 <span>VZDÁLENOST</span>
                 <strong class="mono-num">${fmtInt(wrapped.totals.distanceKm)} km</strong>
-              </div>
-              <div class="poster-mini">
-                <span>PŘEVÝŠENÍ</span>
-                <strong class="mono-num">${fmtInt(wrapped.totals.elevationM)} m</strong>
               </div>
               <div class="poster-mini">
                 <span>PEAK CTL</span>
@@ -470,7 +527,8 @@ export function getSlides(wrapped, state = {}) {
             </div>
           </div>
         </div>
-      `,
+      `;
+      },
     },
   ];
 }
