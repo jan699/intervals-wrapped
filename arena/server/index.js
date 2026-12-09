@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildRaceSnapshot, METRICS, SPORT_LAYERS } from './analytics.js';
+import { createFirebasePersistenceFromEnv } from './firebase.js';
 import { parseIntervalsCsv, syncAthleteFromIntervals } from './intervals.js';
 import { ArenaStore } from './store.js';
 
@@ -79,9 +80,20 @@ function serveStaticFile(reqPath, res) {
   });
 }
 
-export function createArenaServer({ dataDir, syncFn = syncAthleteFromIntervals } = {}) {
+export function createArenaServer({
+  dataDir,
+  syncFn = syncAthleteFromIntervals,
+  remotePersistence = undefined,
+} = {}) {
   const resolvedDataDir = dataDir || process.env.DATA_DIR || path.resolve(__dirname, '..', 'data');
-  const store = new ArenaStore(resolvedDataDir);
+  const remote =
+    remotePersistence !== undefined ? remotePersistence : createFirebasePersistenceFromEnv();
+  const store = new ArenaStore(resolvedDataDir, { remotePersistence: remote });
+
+  // Kick off background hydration immediately on server boot
+  store.init().catch((err) => {
+    console.error('[Intervals Arena] Chyba při načítání Firebase RTDB:', err.message);
+  });
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -89,10 +101,15 @@ export function createArenaServer({ dataDir, syncFn = syncAthleteFromIntervals }
     const method = req.method || 'GET';
 
     try {
+      if (pathname.startsWith('/api/')) {
+        await store.init();
+      }
+
       // Health & metadata
       if (method === 'GET' && pathname === '/api/health') {
         return sendJson(res, 200, {
           ok: true,
+          storage: store.storageMode,
           layers: SPORT_LAYERS,
           metrics: METRICS,
         });
@@ -107,6 +124,7 @@ export function createArenaServer({ dataDir, syncFn = syncAthleteFromIntervals }
       if (method === 'POST' && pathname === '/api/rooms') {
         const body = await readJsonBody(req);
         const room = store.createRoom({ name: body.name, code: body.code });
+        await store.flush();
         return sendJson(res, 201, {
           room: {
             code: room.code,
@@ -159,6 +177,7 @@ export function createArenaServer({ dataDir, syncFn = syncAthleteFromIntervals }
               activities: parsed.activities,
               wellness: parsed.wellness,
             });
+            await store.flush();
             return sendJson(res, 201, {
               player: {
                 id: player.id,
@@ -191,6 +210,7 @@ export function createArenaServer({ dataDir, syncFn = syncAthleteFromIntervals }
             wellness: synced.wellness,
             omittedStravaCount: synced.omittedStravaCount,
           });
+          await store.flush();
 
           return sendJson(res, 201, {
             player: {
@@ -227,6 +247,7 @@ export function createArenaServer({ dataDir, syncFn = syncAthleteFromIntervals }
               results.push({ id: player.id, name: player.name, status: 'error', error: err.message });
             }
           }
+          await store.flush();
 
           return sendJson(res, 200, {
             syncedCount: results.filter((r) => r.status === 'ok').length,
@@ -240,6 +261,7 @@ export function createArenaServer({ dataDir, syncFn = syncAthleteFromIntervals }
           const playerId = decodeURIComponent(deleteMatch[1]);
           const token = req.headers['x-player-token'] || url.searchParams.get('token') || '';
           store.removePlayer(roomCode, playerId, String(token));
+          await store.flush();
           return sendJson(res, 200, { ok: true });
         }
       }
@@ -263,8 +285,8 @@ export function createArenaServer({ dataDir, syncFn = syncAthleteFromIntervals }
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const port = Number(process.env.PORT || 4200);
-  const { server } = createArenaServer();
+  const { server, store } = createArenaServer();
   server.listen(port, '0.0.0.0', () => {
-    console.log(`Intervals Arena běží na http://localhost:${port}`);
+    console.log(`Intervals Arena běží na http://localhost:${port} (úložiště: ${store.storageMode})`);
   });
 }
