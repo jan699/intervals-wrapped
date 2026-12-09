@@ -35,13 +35,15 @@ Aplikace běží na `http://localhost:4200`.
 ### Proměnné prostředí (volitelné)
 
 - `PORT` – port serveru (výchozí `4200`)
-- `DATA_DIR` – adresář pro uložení databáze `db.json` (výchozí `./data`)
-- `ARENA_SECRET` – vlastní tajný klíč pro šifrování uložených Intervals.icu API klíčů (pokud není nastaven, server si automaticky vygeneruje `.secret.key` v `DATA_DIR`)
+- `DATA_DIR` – adresář pro lokální cache databáze `db.json` (výchozí `./data`)
+- `ARENA_SECRET` – vlastní tajný klíč pro šifrování uložených Intervals.icu API klíčů (doporučeno nastavit pevně na Renderu, aby šifrované klíče šly rozšifrovat i po restartu!)
+- `FIREBASE_DATABASE_URL` – URL tvé Google Firebase Realtime Database (např. `https://tvoje-app-default-rtdb.europe-west1.firebasedatabase.app`) pro **trvalé ukládání hráčů a místností**
+- `FIREBASE_SERVICE_ACCOUNT_JSON` – obsah staženého JSON klíče Service Account z Firebase (*Project Settings → Service Accounts → Generate new private key*)
 
 ## Nasazení online (Render / Railway / VPS)
 
 Repozitář obsahuje připravený `Dockerfile` i `render.yaml`:
-- **Render / Railway / Fly.io**: stačí připojit tento GitHub repozitář, nastavit proměnnou `ARENA_SECRET` a připojit perzistentní disk na `DATA_DIR`.
+- **Render.com**: připoj repozitář `jan699/intervals-wrapped`, nastav `Root Directory: arena`, `Start Command: node server/index.js` a přidej proměnné `ARENA_SECRET`, `FIREBASE_DATABASE_URL` a `FIREBASE_SERVICE_ACCOUNT_JSON`.
 
 ## Testy
 

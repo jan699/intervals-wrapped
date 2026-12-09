@@ -37,16 +37,38 @@ function generateRoomCode() {
 }
 
 export class ArenaStore {
-  constructor(dataDir) {
+  constructor(dataDir, { remotePersistence = null } = {}) {
     this.dataDir = dataDir;
     this.dbFile = path.join(dataDir, 'db.json');
     this.encKey = resolveEncryptionKey(dataDir);
+    this.remote = remotePersistence;
+    this.storageMode = remotePersistence ? 'firebase' : 'local';
     this.data = { rooms: {} };
-    this.load();
-    this.ensureDemoRoom();
+    this._saveChain = Promise.resolve();
+    this._initPromise = null;
+    this.loadLocal();
+    this.ensureDemoRoom({ skipRemote: Boolean(remotePersistence) });
   }
 
-  load() {
+  async init() {
+    if (!this.remote) return;
+    if (!this._initPromise) {
+      this._initPromise = (async () => {
+        const remoteData = await this.remote.load();
+        if (remoteData && remoteData.rooms && Object.keys(remoteData.rooms).length > 0) {
+          this.data = remoteData;
+          this.writeLocal();
+          this.ensureDemoRoom();
+        } else {
+          this.ensureDemoRoom();
+          await this.flush();
+        }
+      })();
+    }
+    return this._initPromise;
+  }
+
+  loadLocal() {
     fs.mkdirSync(this.dataDir, { recursive: true });
     if (fs.existsSync(this.dbFile)) {
       try {
@@ -60,18 +82,32 @@ export class ArenaStore {
     }
   }
 
-  save() {
+  writeLocal() {
     fs.mkdirSync(this.dataDir, { recursive: true });
     const tmpFile = `${this.dbFile}.tmp`;
     fs.writeFileSync(tmpFile, JSON.stringify(this.data, null, 2), 'utf8');
     fs.renameSync(tmpFile, this.dbFile);
   }
 
-  ensureDemoRoom() {
+  save({ skipRemote = false } = {}) {
+    this.writeLocal();
+    if (this.remote && !skipRemote) {
+      const snapshot = JSON.parse(JSON.stringify(this.data));
+      this._saveChain = this._saveChain
+        .catch(() => {})
+        .then(() => this.remote.save(snapshot));
+    }
+  }
+
+  async flush() {
+    await this._saveChain;
+  }
+
+  ensureDemoRoom({ skipRemote = false } = {}) {
     const existing = this.data.rooms['DEMO-POLO'];
     if (!existing) {
       this.data.rooms['DEMO-POLO'] = createDemoRoom();
-      this.save();
+      this.save({ skipRemote });
     }
   }
 
