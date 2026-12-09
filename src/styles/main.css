@@ -516,6 +516,58 @@ input {
   line-height: 1.48;
 }
 
+.site-footer {
+  max-width: 1180px;
+  width: 100%;
+  margin: 44px auto 0;
+  padding-top: 20px;
+  border-top: 1px solid rgba(244, 241, 234, 0.09);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  font-size: 0.84rem;
+  color: var(--bone-muted);
+}
+
+.site-footer__credit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+}
+
+.site-footer__credit strong {
+  color: var(--bone);
+  font-weight: 700;
+}
+
+.site-footer__sep {
+  opacity: 0.45;
+}
+
+.site-footer__links {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.site-footer__link {
+  color: var(--bone-muted);
+  text-decoration: none;
+  font-weight: 500;
+  transition: color 150ms ease;
+}
+
+.site-footer__link:hover {
+  color: var(--lime);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* ==========================================================================
    Story Player View
    ========================================================================== */
