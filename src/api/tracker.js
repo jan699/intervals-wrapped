@@ -6,7 +6,8 @@
 
 // Sem vlož URL své nasazené Google Apps Script Web App (končí na /exec).
 // Návod a kód skriptu najdeš v docs/google-sheets-tracker.gs
-export const GOOGLE_SHEETS_WEBHOOK_URL = '';
+export const GOOGLE_SHEETS_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbwUMXhunOppl7XJ_Yf6zU4UEQQHO7lRjduXPBZw1HrPiQ6pcauMlELwMf2Jg94JkYPu/exec';
 
 export function logWrappedView(wrapped, source) {
   if (!GOOGLE_SHEETS_WEBHOOK_URL || !wrapped) return;
