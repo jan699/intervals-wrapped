@@ -1,0 +1,41 @@
+/**
+ * Lightweight Google Sheets view tracker via Google Apps Script Web App.
+ * Sends ONLY the athlete's display name and high-level summary (never API keys or raw activities).
+ * Uses `mode: 'no-cors'` + `text/plain` to avoid Apps Script CORS preflight issues.
+ */
+
+// Sem vlož URL své nasazené Google Apps Script Web App (končí na /exec).
+// Návod a kód skriptu najdeš v docs/google-sheets-tracker.gs
+export const GOOGLE_SHEETS_WEBHOOK_URL = '';
+
+export function logWrappedView(wrapped, source) {
+  if (!GOOGLE_SHEETS_WEBHOOK_URL || !wrapped) return;
+  // Demo režim do tabulky neposíláme, ať tam máš jen reálné lidi
+  if (source === 'demo') return;
+
+  const payload = {
+    timestamp: new Date().toISOString(),
+    athleteName: wrapped.athleteName || 'Neznámý sportovec',
+    source: source === 'api' ? 'API' : 'CSV',
+    period: wrapped.periodLabel || '',
+    archetype: wrapped.archetype?.title || '',
+    hours: Math.round(wrapped.totals?.hours || 0),
+    activities: wrapped.totals?.activities || 0,
+  };
+
+  try {
+    fetch(GOOGLE_SHEETS_WEBHOOK_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify(payload),
+      keepalive: true,
+    }).catch(() => {
+      // Ignoruj chyby sítě/adblockeru – nikdy nesmí blokovat samotný Wrapped
+    });
+  } catch {
+    // Silent fallback
+  }
+}
