@@ -9,6 +9,7 @@ import { generateDemoDataset } from './data/demo.js';
 import { computeWrapped, getPeriodBounds } from './analytics/wrapped.js';
 import { getSlides } from './ui/slides.js';
 import { downloadWrappedPoster } from './ui/poster.js';
+import { logWrappedView } from './api/tracker.js';
 
 const AUTO_ADVANCE_MS = 7500;
 
@@ -144,7 +145,7 @@ els.formApi.addEventListener('submit', async (e) => {
       athleteName: res.athleteName,
     });
 
-    startStory(wrapped);
+    startStory(wrapped, 'api');
     if (res.omittedStravaCount > 0) {
       showToast(
         `Pozn.: ${res.omittedStravaCount} aktivit ze Stravy nebylo v API (zkus CSV export).`
@@ -213,7 +214,7 @@ els.btnLoadCsv.addEventListener('click', () => {
       period: state.period,
       athleteName,
     });
-    startStory(wrapped);
+    startStory(wrapped, 'csv');
   } catch (err) {
     showError(err instanceof Error ? err.message : String(err));
   }
@@ -227,7 +228,7 @@ function launchDemo() {
     period: 'last365',
     athleteName: demo.athleteName,
   });
-  startStory(wrapped);
+  startStory(wrapped, 'demo');
 }
 
 els.btnLaunchDemo.addEventListener('click', launchDemo);
@@ -386,7 +387,8 @@ function openOverview() {
   els.overviewDrawer.hidden = false;
 }
 
-function startStory(wrapped) {
+function startStory(wrapped, source = 'demo') {
+  logWrappedView(wrapped, source);
   state.wrapped = wrapped;
   state.posterTheme = 'carbon';
   state.slides = getSlides(wrapped, { posterTheme: state.posterTheme });
