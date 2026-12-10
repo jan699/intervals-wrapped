@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildRaceSnapshot, classifySportLayer } from '../server/analytics.js';
 import { parseIntervalsCsv } from '../server/intervals.js';
 
-test('classifySportLayer maps canoe polo, cycling, and strength accurately', () => {
+test('classifySportLayer maps canoe polo, cycling, strength, and running accurately', () => {
   assert.equal(classifySportLayer('Kayaking', 'Sprinty'), 'water');
   assert.equal(classifySportLayer('CanoePolo', 'Zápas'), 'water');
   assert.equal(classifySportLayer('Workout', 'Trénink kanoepolo v hale'), 'water');
@@ -11,7 +11,10 @@ test('classifySportLayer maps canoe polo, cycling, and strength accurately', () 
   assert.equal(classifySportLayer('GravelRide', 'Okruh'), 'cycling');
   assert.equal(classifySportLayer('WeightTraining', 'Bench & přítahy'), 'strength');
   assert.equal(classifySportLayer('Crossfit', 'HIIT'), 'strength');
-  assert.equal(classifySportLayer('Run', 'Běh'), 'other');
+  assert.equal(classifySportLayer('Run', 'Běh'), 'running');
+  assert.equal(classifySportLayer('TrailRun', 'Lesní okruh'), 'running');
+  assert.equal(classifySportLayer('Other', 'Ranní výklus'), 'running');
+  assert.equal(classifySportLayer('Swim', 'Plavání'), 'other');
 });
 
 test('buildRaceSnapshot ranks players and detects overtakes day-by-day', () => {

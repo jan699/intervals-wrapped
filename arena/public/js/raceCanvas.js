@@ -187,6 +187,8 @@ export class RaceCanvas {
       this.drawCyclingTrack(ctx, w, h, padLeft, padRight, padTop, padBottom, trackWidth, trackHeight);
     } else if (this.layer === 'strength') {
       this.drawStrengthTrack(ctx, w, h, padLeft, padRight, padTop, padBottom, trackWidth, trackHeight);
+    } else if (this.layer === 'running') {
+      this.drawRunningTrack(ctx, w, h, padLeft, padRight, padTop, padBottom, trackWidth, trackHeight);
     } else {
       this.drawAllRoundTrack(ctx, w, h, padLeft, padRight, padTop, padBottom, trackWidth, trackHeight);
     }
@@ -244,6 +246,8 @@ export class RaceCanvas {
         this.drawCyclistRacer(ctx, x, y, p, st, isSelected || isHovered);
       } else if (this.layer === 'strength') {
         this.drawStrengthRacer(ctx, x, y, p, st, isSelected || isHovered);
+      } else if (this.layer === 'running') {
+        this.drawRunnerRacer(ctx, x, y, p, st, isSelected || isHovered);
       } else {
         this.drawAllRoundRacer(ctx, x, y, p, st, isSelected || isHovered);
       }
@@ -428,6 +432,50 @@ export class RaceCanvas {
     ctx.stroke();
 
     this.drawPercentHeaders(ctx, padLeft, padTop, trackWidth, 'GRAND PRIX CÍL', '#6ee7b7');
+  }
+
+  drawRunningTrack(ctx, w, h, padLeft, _padRight, padTop, _padBottom, trackWidth, trackHeight) {
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#1f102c');
+    grad.addColorStop(0.5, '#2b143b');
+    grad.addColorStop(1, '#180c24');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Tartan athletics track lanes
+    ctx.strokeStyle = 'rgba(216, 180, 254, 0.14)';
+    ctx.lineWidth = 1.2;
+    const laneCount = Math.max(4, this.players.length || 5);
+    for (let i = 0; i <= laneCount; i += 1) {
+      const ly = padTop + (i * trackHeight) / laneCount;
+      ctx.beginPath();
+      ctx.moveTo(padLeft - 14, ly);
+      ctx.lineTo(padLeft + trackWidth + 14, ly);
+      ctx.stroke();
+    }
+
+    // Distance split markers
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const mx = padLeft + frac * trackWidth;
+      ctx.strokeStyle = 'rgba(216, 180, 254, 0.16)';
+      ctx.setLineDash([5, 6]);
+      ctx.beginPath();
+      ctx.moveTo(mx, padTop - 8);
+      ctx.lineTo(mx, padTop + trackHeight + 8);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Finish tape
+    const fx = padLeft + trackWidth;
+    ctx.strokeStyle = 'rgba(168, 85, 247, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(fx, padTop - 10);
+    ctx.lineTo(fx, padTop + trackHeight + 10);
+    ctx.stroke();
+
+    this.drawPercentHeaders(ctx, padLeft, padTop, trackWidth, 'CÍLOVÁ PÁSKA', '#d8b4fe');
   }
 
   drawPercentHeaders(ctx, padLeft, padTop, trackWidth, finishLabel, finishColor) {
@@ -769,12 +817,13 @@ export class RaceCanvas {
     ctx.textBaseline = 'middle';
     ctx.fillText(player.capNumber || '1', 2, 0.5);
 
-    // 3 mini discipline pips underneath if player has activity in each layer
+    // 4 mini discipline pips underneath if player has activity in each layer
     const ls = player.layerStats || {};
     const pips = [
-      { active: (ls.water?.load || 0) > 0, color: '#0EA5E9', dx: -10 },
-      { active: (ls.cycling?.load || 0) > 0, color: '#FF5A36', dx: 0 },
-      { active: (ls.strength?.load || 0) > 0, color: '#F59E0B', dx: 10 },
+      { active: (ls.water?.load || 0) > 0, color: '#0EA5E9', dx: -13.5 },
+      { active: (ls.cycling?.load || 0) > 0, color: '#FF5A36', dx: -4.5 },
+      { active: (ls.strength?.load || 0) > 0, color: '#F59E0B', dx: 4.5 },
+      { active: (ls.running?.load || 0) > 0, color: '#A855F7', dx: 13.5 },
     ];
     for (const pip of pips) {
       ctx.fillStyle = pip.active ? pip.color : 'rgba(255,255,255,0.16)';
@@ -782,6 +831,88 @@ export class RaceCanvas {
       ctx.arc(pip.dx, 15, 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    ctx.restore();
+  }
+
+  drawRunnerRacer(ctx, x, y, player, st, highlighted) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    const stride = Math.sin(st.strokePhase * 1.45);
+    const bounce = Math.abs(stride) * -2.2;
+    ctx.translate(0, bounce);
+
+    // Speed trail behind runner
+    const trailLen = 28 + player.progress * 24 + st.surge * 18;
+    const trailGrad = ctx.createLinearGradient(-8, 0, -8 - trailLen, 0);
+    trailGrad.addColorStop(0, 'rgba(216, 180, 254, 0.5)');
+    trailGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+    ctx.strokeStyle = trailGrad;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-10, -4);
+    ctx.lineTo(-10 - trailLen, -4);
+    ctx.moveTo(-12, 4);
+    ctx.lineTo(-12 - trailLen * 0.75, 4);
+    ctx.stroke();
+
+    if (Math.random() < 0.16 + st.surge * 0.35) {
+      this.spawnParticle(
+        x - 10,
+        y + 8,
+        -22 - Math.random() * 18,
+        (Math.random() - 0.5) * 10,
+        'rgba(216, 180, 254, 0.7)',
+        1.8,
+        0.35
+      );
+    }
+
+    if (highlighted) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Animated running stride legs
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-2, 4);
+    ctx.lineTo(-2 + stride * 11, 13);
+    ctx.moveTo(-2, 4);
+    ctx.lineTo(-2 - stride * 11, 13);
+    ctx.stroke();
+
+    // Animated arms
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(2, -1);
+    ctx.lineTo(2 - stride * 9, 4);
+    ctx.moveTo(2, -1);
+    ctx.lineTo(2 + stride * 9, -5);
+    ctx.stroke();
+
+    // Torso / jersey badge
+    ctx.fillStyle = player.color;
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(1, 0, 10.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cap / bib number
+    ctx.fillStyle = '#061019';
+    ctx.font = '700 9.5px "Space Grotesk", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(player.capNumber || '1', 1, 0.5);
 
     ctx.restore();
   }

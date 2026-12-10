@@ -24,6 +24,13 @@ export const SPORT_LAYERS = {
     accent: '#F59E0B',
     description: 'Posilovna, CrossFit, funkční trénink, lezení a mobilita',
   },
+  running: {
+    id: 'running',
+    label: 'Běh',
+    shortLabel: 'Běh',
+    accent: '#A855F7',
+    description: 'Silniční běh, trail, dráha, běžecký pás i výběhy',
+  },
   all: {
     id: 'all',
     label: 'Celkový závod',
@@ -61,6 +68,14 @@ const CYCLING_TYPES = new Set([
   'Handcycle',
 ]);
 
+const RUNNING_TYPES = new Set([
+  'Run',
+  'TrailRun',
+  'VirtualRun',
+  'TrackRun',
+  'Treadmill',
+]);
+
 const STRENGTH_TYPES = new Set([
   'WeightTraining',
   'Crossfit',
@@ -82,7 +97,7 @@ function normalizeText(str) {
 
 /**
  * Classifies an Intervals.icu activity or planned event into one of the primary race layers:
- * 'water' | 'cycling' | 'strength' | 'other'
+ * 'water' | 'cycling' | 'strength' | 'running' | 'other'
  */
 export function classifySportLayer(rawType, rawName = '', rawDescription = '') {
   const type = String(rawType || '').trim();
@@ -103,6 +118,16 @@ export function classifySportLayer(rawType, rawName = '', rawDescription = '') {
     /zwift|cyklo|silnicka|trenazer|na\s*kole/.test(textNorm)
   ) {
     return 'cycling';
+  }
+
+  if (
+    RUNNING_TYPES.has(type) ||
+    /\brun\b|trailrun|virtualrun|treadmill|jog|beh/.test(typeNorm) ||
+    /\bbeh\b|\bbehani\b|\bbezeck|\bvyklus\b|\bklus\b|\bvybeh\b|maraton|fartlek|trail\s*run|bezecky\s*pas/.test(
+      textNorm
+    )
+  ) {
+    return 'running';
   }
 
   if (
@@ -417,6 +442,7 @@ export function buildRaceSnapshot(room, options = {}) {
       water: { load: 0, time: 0, distance: 0, sessions: 0 },
       cycling: { load: 0, time: 0, distance: 0, sessions: 0 },
       strength: { load: 0, time: 0, distance: 0, sessions: 0 },
+      running: { load: 0, time: 0, distance: 0, sessions: 0 },
       other: { load: 0, time: 0, distance: 0, sessions: 0 },
       all: { load: 0, time: 0, distance: 0, sessions: 0 },
     };
@@ -544,7 +570,7 @@ export function buildRaceSnapshot(room, options = {}) {
       }));
 
     // Dominant sport layer
-    const dominantLayer = ['water', 'cycling', 'strength'].reduce(
+    const dominantLayer = ['water', 'cycling', 'strength', 'running'].reduce(
       (best, key) => (layerStats[key].load > layerStats[best].load ? key : best),
       'water'
     );
@@ -582,6 +608,12 @@ export function buildRaceSnapshot(room, options = {}) {
           time: Math.round(layerStats.strength.time * 10) / 10,
           distance: Math.round(layerStats.strength.distance * 10) / 10,
           sessions: layerStats.strength.sessions,
+        },
+        running: {
+          load: Math.round(layerStats.running.load),
+          time: Math.round(layerStats.running.time * 10) / 10,
+          distance: Math.round(layerStats.running.distance * 10) / 10,
+          sessions: layerStats.running.sessions,
         },
         all: {
           load: Math.round(layerStats.all.load),
