@@ -725,6 +725,8 @@ export function buildRaceSnapshot(room, options = {}) {
       name: room.name,
       createdAt: room.createdAt,
       isDemo: Boolean(room.isDemo),
+      hasTeamApiKey: Boolean(room.encryptedTeamApiKey || process.env.INTERVALS_TEAM_API_KEY),
+      hasAdminToken: Boolean(room.roomAdminToken),
       playerCount: players.length,
       hiddenCount: hiddenPlayers.length,
     },

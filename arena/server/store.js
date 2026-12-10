@@ -136,6 +136,8 @@ export class ArenaStore {
           code: r.code,
           name: r.name,
           isDemo: Boolean(r.isDemo),
+          hasTeamApiKey: Boolean(r.encryptedTeamApiKey || process.env.INTERVALS_TEAM_API_KEY),
+          hasAdminToken: Boolean(r.roomAdminToken),
           playerCount: visibleCount,
           hiddenCount: all.length - visibleCount,
           createdAt: r.createdAt,
@@ -147,6 +149,45 @@ export class ArenaStore {
   getRoom(code) {
     const clean = sanitizeRoomCode(code);
     return this.data.rooms[clean] || null;
+  }
+
+  isRoomAdmin(room, roomAdminToken) {
+    return Boolean(room?.roomAdminToken && roomAdminToken && room.roomAdminToken === roomAdminToken);
+  }
+
+  verifyRoomAdminByApiKey(roomCode, apiKey) {
+    const room = this.getRoom(roomCode);
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    if (room.isDemo) throw new Error('Ukázková místnost DEMO-POLO nemá správce.');
+
+    const candidate = String(apiKey || '').trim();
+    if (!candidate) throw new Error('Zadej svůj Intervals.icu API klíč správce.');
+
+    const storedKey = this.getRoomTeamApiKey(room);
+    if (!storedKey) {
+      throw new Error('Tato místnost nebyla založena s týmovým API klíčem.');
+    }
+
+    const hashA = crypto.createHash('sha256').update(candidate).digest();
+    const hashB = crypto.createHash('sha256').update(storedKey).digest();
+    if (!crypto.timingSafeEqual(hashA, hashB)) {
+      throw new Error('Zadaný API klíč neodpovídá správci této místnosti.');
+    }
+
+    if (!room.roomAdminToken) {
+      room.roomAdminToken = generateToken();
+      this.save();
+    }
+    return room.roomAdminToken;
+  }
+
+  setRoomTeamApiKey(roomCode, apiKey) {
+    const room = this.getRoom(roomCode);
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    const clean = String(apiKey || '').trim();
+    if (!clean) return;
+    room.encryptedTeamApiKey = encryptSecret(clean, this.encKey);
+    this.save();
   }
 
   createRoom({ name, code, teamApiKey = null }) {
@@ -183,12 +224,15 @@ export class ArenaStore {
     return room;
   }
 
-  deleteRoom(roomCode) {
+  deleteRoom(roomCode, roomAdminToken = '') {
     const clean = sanitizeRoomCode(roomCode);
     const room = this.data.rooms[clean];
     if (!room) throw new Error('Místnost nebyla nalezena.');
     if (room.isDemo || clean === 'DEMO-POLO') {
       throw new Error('Ukázkovou místnost DEMO-POLO nelze smazat.');
+    }
+    if (room.roomAdminToken && !this.isRoomAdmin(room, roomAdminToken)) {
+      throw new Error('Místnost může smazat pouze její správce (přihlas se přes svůj API klíč správce).');
     }
     delete this.data.rooms[clean];
     this.save();
@@ -234,6 +278,7 @@ export class ArenaStore {
       existing.capNumber = capNumber;
       existing.color = color;
       existing.source = payload.source || existing.source;
+      existing.hidden = false;
       if (encryptedApiKey) existing.encryptedApiKey = encryptedApiKey;
       if (payload.athleteId) existing.athleteId = payload.athleteId;
       existing.activities = payload.activities || existing.activities;
@@ -257,6 +302,7 @@ export class ArenaStore {
       playerToken,
       source: payload.source || 'api',
       isDemo: false,
+      hidden: false,
       joinedAt: new Date().toISOString(),
       lastSyncedAt: new Date().toISOString(),
       omittedStravaCount: payload.omittedStravaCount || 0,
@@ -313,12 +359,13 @@ export class ArenaStore {
       throw new Error('Demo hráče nelze z ukázkové místnosti odstranit.');
     }
 
-    const isFollowed = target.source === 'followed';
     const hasPlayerAuth = Boolean(target.playerToken && target.playerToken === playerToken);
-    const hasRoomAdminAuth = Boolean(room.roomAdminToken && roomAdminToken && room.roomAdminToken === roomAdminToken);
+    const hasRoomAdminAuth = this.isRoomAdmin(room, roomAdminToken);
 
-    if (!isFollowed && !hasPlayerAuth && !hasRoomAdminAuth) {
-      throw new Error('Nemáš oprávnění odstranit tohoto hráče.');
+    if (!hasPlayerAuth && !hasRoomAdminAuth) {
+      throw new Error(
+        'Trvale smazat hráče může pouze správce místnosti (nebo hráč u svého připojeného účtu). Ostatní mohou hráče pouze skrýt.'
+      );
     }
 
     room.players.splice(idx, 1);

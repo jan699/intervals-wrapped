@@ -330,11 +330,18 @@ test('Followed team mode: lists followed athletes, imports checked players via 1
   }
 });
 
-test('Room & player management: hide/unhide player, delete followed & admin-owned players, and delete room', async () => {
+test('Room & player management: hide/unhide vs admin-only delete, admin verify by API key, add followed players, and delete room', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'intervals-arena-mgmt-'));
+  const mockFetchFollowedFn = async ({ apiKey }) => {
+    assert.equal(apiKey, 'team_key_123');
+    return [
+      { athleteId: 'i200', name: 'Karel', isSelf: false },
+      { athleteId: 'i300', name: 'Eva', isSelf: false },
+    ];
+  };
   const mockSyncFn = async ({ athleteId }) => ({
     athleteId: athleteId === '0' ? 'i500' : athleteId,
-    profileName: athleteId === 'i200' ? 'Karel' : 'Petr',
+    profileName: athleteId === 'i200' ? 'Karel' : athleteId === 'i300' ? 'Eva' : 'Petr',
     activities: [],
     wellness: [],
     events: [],
@@ -343,6 +350,7 @@ test('Room & player management: hide/unhide player, delete followed & admin-owne
 
   const { server } = createArenaServer({
     dataDir: tmpDir,
+    fetchFollowedFn: mockFetchFollowedFn,
     syncFn: mockSyncFn,
     remotePersistence: null,
   });
@@ -350,7 +358,7 @@ test('Room & player management: hide/unhide player, delete followed & admin-owne
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   try {
-    // 1. Create room with 1 followed player
+    // 1. Create room with team API key -> creator gets roomAdminToken
     const createRes = await fetch(`${baseUrl}/api/rooms`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -364,6 +372,7 @@ test('Room & player management: hide/unhide player, delete followed & admin-owne
     assert.equal(createRes.status, 201);
     const created = await createRes.json();
     assert.ok(created.roomAdminToken);
+    assert.equal(created.room.hasTeamApiKey, true);
 
     // 2. Also join an API player
     const joinRes = await fetch(`${baseUrl}/api/rooms/MGMT-1/join`, {
@@ -378,7 +387,7 @@ test('Room & player management: hide/unhide player, delete followed & admin-owne
     assert.equal(race1.standings.length, 2);
     const karel = race1.standings.find((p) => p.name === 'Karel');
 
-    // 3. Hide Karel -> disappears from standings, appears in hiddenPlayers
+    // 3. Regular user can hide & unhide Karel
     const hideRes = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${karel.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -389,41 +398,87 @@ test('Room & player management: hide/unhide player, delete followed & admin-owne
     const raceHidden = await (await fetch(`${baseUrl}/api/rooms/MGMT-1/race`)).json();
     assert.equal(raceHidden.standings.length, 1);
     assert.equal(raceHidden.hiddenPlayers.length, 1);
-    assert.equal(raceHidden.hiddenPlayers[0].name, 'Karel');
 
-    // 4. Unhide Karel -> back in standings
     const unhideRes = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${karel.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ hidden: false }),
     });
     assert.equal(unhideRes.status, 200);
-    const raceUnhidden = await (await fetch(`${baseUrl}/api/rooms/MGMT-1/race`)).json();
-    assert.equal(raceUnhidden.standings.length, 2);
-    assert.equal(raceUnhidden.hiddenPlayers.length, 0);
 
-    // 5. Delete followed player Karel without personal token -> succeeds
-    const delFollowed = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${karel.id}`, {
+    // 4. Non-admin CANNOT permanently delete followed player Karel or delete the room
+    const unauthDelFollowed = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${karel.id}`, {
       method: 'DELETE',
     });
-    assert.equal(delFollowed.status, 200);
+    assert.equal(unauthDelFollowed.status, 400);
 
-    // 6. Delete API player Petr using roomAdminToken -> succeeds
-    const delByAdmin = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${joined.player.id}`, {
-      method: 'DELETE',
-      headers: { 'x-room-admin-token': created.roomAdminToken },
+    const unauthDelRoom = await fetch(`${baseUrl}/api/rooms/MGMT-1`, { method: 'DELETE' });
+    assert.equal(unauthDelRoom.status, 400);
+
+    // 5. Admin verifies on a second device via team API key
+    const badVerify = await fetch(`${baseUrl}/api/rooms/MGMT-1/admin/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey: 'wrong_key' }),
     });
-    assert.equal(delByAdmin.status, 200);
+    assert.equal(badVerify.status, 400);
 
-    const raceEmpty = await (await fetch(`${baseUrl}/api/rooms/MGMT-1/race`)).json();
-    assert.equal(raceEmpty.standings.length, 0);
+    const okVerify = await fetch(`${baseUrl}/api/rooms/MGMT-1/admin/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey: 'team_key_123' }),
+    });
+    assert.equal(okVerify.status, 200);
+    const verified = await okVerify.json();
+    assert.equal(verified.roomAdminToken, created.roomAdminToken);
 
-    // 7. Deleting DEMO-POLO is rejected with 400
+    // 6. Admin lists followed athletes (with inRoom flags) and adds Eva
+    const adminFolRes = await fetch(`${baseUrl}/api/rooms/MGMT-1/admin/followed`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-room-admin-token': verified.roomAdminToken },
+      body: JSON.stringify({}),
+    });
+    assert.equal(adminFolRes.status, 200);
+    const adminFol = await adminFolRes.json();
+    assert.equal(adminFol.athletes.find((a) => a.athleteId === 'i200').inRoom, true);
+    assert.equal(adminFol.athletes.find((a) => a.athleteId === 'i300').inRoom, false);
+
+    const addEvaRes = await fetch(`${baseUrl}/api/rooms/MGMT-1/admin/players`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-room-admin-token': verified.roomAdminToken },
+      body: JSON.stringify({ selectedAthletes: [{ athleteId: 'i300', name: 'Eva' }] }),
+    });
+    assert.equal(addEvaRes.status, 200);
+    const raceWithEva = await (await fetch(`${baseUrl}/api/rooms/MGMT-1/race`)).json();
+    assert.equal(raceWithEva.standings.length, 3);
+
+    // 7. Admin permanently deletes Karel -> gone from BOTH standings and hiddenPlayers (cannot be unhidden by others)
+    const delKarelAdmin = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${karel.id}`, {
+      method: 'DELETE',
+      headers: { 'x-room-admin-token': verified.roomAdminToken },
+    });
+    assert.equal(delKarelAdmin.status, 200);
+
+    const raceAfterDel = await (await fetch(`${baseUrl}/api/rooms/MGMT-1/race`)).json();
+    assert.equal(raceAfterDel.standings.some((p) => p.id === karel.id), false);
+    assert.equal(raceAfterDel.hiddenPlayers.some((p) => p.id === karel.id), false);
+
+    // 8. Admin deletes API player Petr too
+    const delPetrAdmin = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${joined.player.id}`, {
+      method: 'DELETE',
+      headers: { 'x-room-admin-token': verified.roomAdminToken },
+    });
+    assert.equal(delPetrAdmin.status, 200);
+
+    // 9. Deleting DEMO-POLO is rejected with 400
     const delDemo = await fetch(`${baseUrl}/api/rooms/DEMO-POLO`, { method: 'DELETE' });
     assert.equal(delDemo.status, 400);
 
-    // 8. Deleting custom room MGMT-1 succeeds and room is gone
-    const delRoom = await fetch(`${baseUrl}/api/rooms/MGMT-1`, { method: 'DELETE' });
+    // 10. Admin deletes custom room MGMT-1 -> room is gone
+    const delRoom = await fetch(`${baseUrl}/api/rooms/MGMT-1`, {
+      method: 'DELETE',
+      headers: { 'x-room-admin-token': verified.roomAdminToken },
+    });
     assert.equal(delRoom.status, 200);
     const afterDel = await fetch(`${baseUrl}/api/rooms/MGMT-1/race`);
     assert.equal(afterDel.status, 404);
@@ -432,6 +487,7 @@ test('Room & player management: hide/unhide player, delete followed & admin-owne
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 
 
 
