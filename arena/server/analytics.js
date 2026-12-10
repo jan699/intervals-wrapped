@@ -387,7 +387,18 @@ export function buildRaceSnapshot(room, options = {}) {
 
   const { oldest, newest, label: periodLabel } = getPeriodRange(period, referenceDate);
   const dates = buildDateAxis(oldest, newest);
-  const players = Array.isArray(room.players) ? room.players : [];
+  const allPlayers = Array.isArray(room.players) ? room.players : [];
+  const players = allPlayers.filter((p) => !p.hidden);
+  const hiddenPlayers = allPlayers
+    .filter((p) => p.hidden)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      capNumber: p.capNumber || '1',
+      color: p.color || '#0EA5E9',
+      source: p.source || 'api',
+      isDemo: Boolean(p.isDemo),
+    }));
 
   // Per-player precomputation
   const playerSummaries = players.map((player) => {
@@ -714,7 +725,10 @@ export function buildRaceSnapshot(room, options = {}) {
       name: room.name,
       createdAt: room.createdAt,
       isDemo: Boolean(room.isDemo),
+      hasTeamApiKey: Boolean(room.encryptedTeamApiKey || process.env.INTERVALS_TEAM_API_KEY),
+      hasAdminToken: Boolean(room.roomAdminToken),
       playerCount: players.length,
+      hiddenCount: hiddenPlayers.length,
     },
     config: {
       layer,
@@ -733,6 +747,7 @@ export function buildRaceSnapshot(room, options = {}) {
       sessions: teamTotals.sessions,
     },
     standings: compactStandings,
+    hiddenPlayers,
     frames,
     overtakes: overtakes.slice(-24),
     teamPlan,

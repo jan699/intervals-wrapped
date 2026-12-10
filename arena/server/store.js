@@ -129,19 +129,65 @@ export class ArenaStore {
 
   listRooms() {
     return Object.values(this.data.rooms)
-      .map((r) => ({
-        code: r.code,
-        name: r.name,
-        isDemo: Boolean(r.isDemo),
-        playerCount: Array.isArray(r.players) ? r.players.length : 0,
-        createdAt: r.createdAt,
-      }))
+      .map((r) => {
+        const all = Array.isArray(r.players) ? r.players : [];
+        const visibleCount = all.filter((p) => !p.hidden).length;
+        return {
+          code: r.code,
+          name: r.name,
+          isDemo: Boolean(r.isDemo),
+          hasTeamApiKey: Boolean(r.encryptedTeamApiKey || process.env.INTERVALS_TEAM_API_KEY),
+          hasAdminToken: Boolean(r.roomAdminToken),
+          playerCount: visibleCount,
+          hiddenCount: all.length - visibleCount,
+          createdAt: r.createdAt,
+        };
+      })
       .sort((a, b) => Number(b.isDemo) - Number(a.isDemo) || b.createdAt.localeCompare(a.createdAt));
   }
 
   getRoom(code) {
     const clean = sanitizeRoomCode(code);
     return this.data.rooms[clean] || null;
+  }
+
+  isRoomAdmin(room, roomAdminToken) {
+    return Boolean(room?.roomAdminToken && roomAdminToken && room.roomAdminToken === roomAdminToken);
+  }
+
+  verifyRoomAdminByApiKey(roomCode, apiKey) {
+    const room = this.getRoom(roomCode);
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    if (room.isDemo) throw new Error('Ukázková místnost DEMO-POLO nemá správce.');
+
+    const candidate = String(apiKey || '').trim();
+    if (!candidate) throw new Error('Zadej svůj Intervals.icu API klíč správce.');
+
+    const storedKey = this.getRoomTeamApiKey(room);
+    if (!storedKey) {
+      throw new Error('Tato místnost nebyla založena s týmovým API klíčem.');
+    }
+
+    const hashA = crypto.createHash('sha256').update(candidate).digest();
+    const hashB = crypto.createHash('sha256').update(storedKey).digest();
+    if (!crypto.timingSafeEqual(hashA, hashB)) {
+      throw new Error('Zadaný API klíč neodpovídá správci této místnosti.');
+    }
+
+    if (!room.roomAdminToken) {
+      room.roomAdminToken = generateToken();
+      this.save();
+    }
+    return room.roomAdminToken;
+  }
+
+  setRoomTeamApiKey(roomCode, apiKey) {
+    const room = this.getRoom(roomCode);
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    const clean = String(apiKey || '').trim();
+    if (!clean) return;
+    room.encryptedTeamApiKey = encryptSecret(clean, this.encKey);
+    this.save();
   }
 
   createRoom({ name, code, teamApiKey = null }) {
@@ -168,6 +214,7 @@ export class ArenaStore {
       name: cleanName,
       createdAt: new Date().toISOString(),
       isDemo: false,
+      roomAdminToken: generateToken(),
       encryptedTeamApiKey,
       players: [],
       decisionAnswers: {},
@@ -175,6 +222,21 @@ export class ArenaStore {
     this.data.rooms[finalCode] = room;
     this.save();
     return room;
+  }
+
+  deleteRoom(roomCode, roomAdminToken = '') {
+    const clean = sanitizeRoomCode(roomCode);
+    const room = this.data.rooms[clean];
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    if (room.isDemo || clean === 'DEMO-POLO') {
+      throw new Error('Ukázkovou místnost DEMO-POLO nelze smazat.');
+    }
+    if (room.roomAdminToken && !this.isRoomAdmin(room, roomAdminToken)) {
+      throw new Error('Místnost může smazat pouze její správce (přihlas se přes svůj API klíč správce).');
+    }
+    delete this.data.rooms[clean];
+    this.save();
+    return clean;
   }
 
   getRoomTeamApiKey(room) {
@@ -216,6 +278,7 @@ export class ArenaStore {
       existing.capNumber = capNumber;
       existing.color = color;
       existing.source = payload.source || existing.source;
+      existing.hidden = false;
       if (encryptedApiKey) existing.encryptedApiKey = encryptedApiKey;
       if (payload.athleteId) existing.athleteId = payload.athleteId;
       existing.activities = payload.activities || existing.activities;
@@ -239,6 +302,7 @@ export class ArenaStore {
       playerToken,
       source: payload.source || 'api',
       isDemo: false,
+      hidden: false,
       joinedAt: new Date().toISOString(),
       lastSyncedAt: new Date().toISOString(),
       omittedStravaCount: payload.omittedStravaCount || 0,
@@ -273,7 +337,18 @@ export class ArenaStore {
     return player;
   }
 
-  removePlayer(roomCode, playerId, playerToken) {
+  setPlayerHidden(roomCode, playerId, hidden) {
+    const room = this.getRoom(roomCode);
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    const target = room.players.find((p) => p.id === playerId);
+    if (!target) throw new Error('Hráč nebyl nalezen.');
+
+    target.hidden = Boolean(hidden);
+    this.save();
+    return target;
+  }
+
+  removePlayer(roomCode, playerId, playerToken, roomAdminToken = '') {
     const room = this.getRoom(roomCode);
     if (!room) throw new Error('Místnost nebyla nalezena.');
     const idx = room.players.findIndex((p) => p.id === playerId);
@@ -283,11 +358,27 @@ export class ArenaStore {
     if (target.isDemo) {
       throw new Error('Demo hráče nelze z ukázkové místnosti odstranit.');
     }
-    if (!target.playerToken || target.playerToken !== playerToken) {
-      throw new Error('Nemáš oprávnění odstranit tohoto hráče.');
+
+    const hasPlayerAuth = Boolean(target.playerToken && target.playerToken === playerToken);
+    const hasRoomAdminAuth = this.isRoomAdmin(room, roomAdminToken);
+
+    if (!hasPlayerAuth && !hasRoomAdminAuth) {
+      throw new Error(
+        'Trvale smazat hráče může pouze správce místnosti (nebo hráč u svého připojeného účtu). Ostatní mohou hráče pouze skrýt.'
+      );
     }
 
     room.players.splice(idx, 1);
+
+    // Clean up any saved decision answers belonging to the deleted player
+    if (room.decisionAnswers && typeof room.decisionAnswers === 'object') {
+      for (const decMap of Object.values(room.decisionAnswers)) {
+        if (decMap && typeof decMap === 'object' && playerId in decMap) {
+          delete decMap[playerId];
+        }
+      }
+    }
+
     this.save();
     return true;
   }

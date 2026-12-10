@@ -152,7 +152,7 @@ export function createArenaServer({
         const room = store.createRoom({
           name: body.name,
           code: body.code,
-          teamApiKey: selectedAthletes.length > 0 && teamApiKey ? teamApiKey : null,
+          teamApiKey: teamApiKey || null,
         });
 
         let importedCount = 0;
@@ -194,8 +194,11 @@ export function createArenaServer({
             name: room.name,
             createdAt: room.createdAt,
             isDemo: false,
+            hasTeamApiKey: Boolean(room.encryptedTeamApiKey || process.env.INTERVALS_TEAM_API_KEY),
+            hasAdminToken: Boolean(room.roomAdminToken),
             playerCount: room.players.length,
           },
+          roomAdminToken: room.roomAdminToken,
           importedCount,
           importErrors,
         });
@@ -206,6 +209,122 @@ export function createArenaServer({
       if (roomMatch) {
         const roomCode = decodeURIComponent(roomMatch[1]);
         const subRoute = roomMatch[2] || '';
+
+        // DELETE /api/rooms/:code (permanently delete a non-demo room - admin only)
+        if (method === 'DELETE' && subRoute === '') {
+          const roomAdminToken = req.headers['x-room-admin-token'] || '';
+          const deletedCode = store.deleteRoom(roomCode, String(roomAdminToken));
+          await store.flush();
+          return sendJson(res, 200, { ok: true, deletedCode });
+        }
+
+        // POST /api/rooms/:code/admin/verify (verify admin via roomAdminToken or team API key)
+        if (method === 'POST' && subRoute === 'admin/verify') {
+          const room = store.getRoom(roomCode);
+          if (!room) {
+            return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
+          }
+          const body = await readJsonBody(req);
+          const headerToken = String(req.headers['x-room-admin-token'] || body.roomAdminToken || '').trim();
+          if (headerToken && store.isRoomAdmin(room, headerToken)) {
+            return sendJson(res, 200, { ok: true, isAdmin: true, roomAdminToken: headerToken });
+          }
+          const verifiedToken = store.verifyRoomAdminByApiKey(roomCode, body.apiKey);
+          await store.flush();
+          return sendJson(res, 200, { ok: true, isAdmin: true, roomAdminToken: verifiedToken });
+        }
+
+        // POST /api/rooms/:code/admin/followed (admin lists followed athletes with inRoom status)
+        if (method === 'POST' && subRoute === 'admin/followed') {
+          const room = store.getRoom(roomCode);
+          if (!room) {
+            return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
+          }
+          const roomAdminToken = String(req.headers['x-room-admin-token'] || '');
+          if (!store.isRoomAdmin(room, roomAdminToken)) {
+            return sendJson(res, 403, { error: 'Tato akce je dostupná pouze pro správce místnosti.' });
+          }
+          const body = await readJsonBody(req);
+          const apiKey = String(body.apiKey || store.getRoomTeamApiKey(room) || '').trim();
+          if (!apiKey) {
+            return sendJson(res, 400, {
+              error: 'Místnost nemá uložený týmový API klíč. Zadej svůj Intervals.icu API klíč.',
+            });
+          }
+          const followed = await fetchFollowedFn({ apiKey });
+          const existingByAthleteId = new Map(
+            (room.players || [])
+              .filter((p) => p.athleteId)
+              .map((p) => [String(p.athleteId), p])
+          );
+          const athletes = followed.map((a) => {
+            const existing = existingByAthleteId.get(String(a.athleteId));
+            return {
+              ...a,
+              inRoom: Boolean(existing),
+              hidden: Boolean(existing?.hidden),
+              playerId: existing?.id || null,
+            };
+          });
+          return sendJson(res, 200, { athletes });
+        }
+
+        // POST /api/rooms/:code/admin/players (admin adds followed athletes to existing room)
+        if (method === 'POST' && subRoute === 'admin/players') {
+          const room = store.getRoom(roomCode);
+          if (!room) {
+            return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
+          }
+          const roomAdminToken = String(req.headers['x-room-admin-token'] || '');
+          if (!store.isRoomAdmin(room, roomAdminToken)) {
+            return sendJson(res, 403, { error: 'Přidávat hráče přes týmové API může pouze správce místnosti.' });
+          }
+          const body = await readJsonBody(req);
+          const selectedAthletes = Array.isArray(body.selectedAthletes) ? body.selectedAthletes : [];
+          if (selectedAthletes.length === 0) {
+            return sendJson(res, 400, { error: 'Vyber alespoň jednoho hráče k přidání.' });
+          }
+          const providedKey = String(body.apiKey || '').trim();
+          const apiKey = providedKey || store.getRoomTeamApiKey(room);
+          if (!apiKey) {
+            return sendJson(res, 400, { error: 'Chybí týmový API klíč pro načtení hráčů z Intervals.icu.' });
+          }
+          if (providedKey && !room.encryptedTeamApiKey) {
+            store.setRoomTeamApiKey(room.code, providedKey);
+          }
+
+          let importedCount = 0;
+          const importErrors = [];
+          for (const item of selectedAthletes) {
+            const athleteId = String(item?.athleteId || item?.id || '').trim();
+            if (!athleteId) continue;
+            try {
+              const synced = await syncFn({ athleteId, apiKey });
+              const displayName =
+                String(item?.name || '').replace(/\s*\(já\)\s*$/i, '').trim() ||
+                synced.profileName ||
+                athleteId;
+              store.upsertPlayer(room.code, {
+                name: displayName,
+                athleteId: synced.athleteId,
+                source: 'followed',
+                activities: synced.activities,
+                wellness: synced.wellness,
+                events: synced.events || [],
+                omittedStravaCount: synced.omittedStravaCount,
+              });
+              importedCount += 1;
+            } catch (err) {
+              importErrors.push({
+                athleteId,
+                name: item?.name || athleteId,
+                error: err instanceof Error ? err.message : 'Nepodařilo se načíst.',
+              });
+            }
+          }
+          await store.flush();
+          return sendJson(res, 200, { ok: true, importedCount, importErrors });
+        }
 
         // GET /api/rooms/:code/race?layer=water&metric=load&period=30d
         if (method === 'GET' && (subRoute === '' || subRoute === 'race')) {
@@ -301,6 +420,7 @@ export function createArenaServer({
           const roomTeamKey = store.getRoomTeamApiKey(room);
           const results = [];
           for (const player of room.players) {
+            if (player.hidden) continue;
             const personalKey =
               player.source === 'api' && player.encryptedApiKey ? store.getPlayerApiKey(player) : null;
             const keyToUse = personalKey || (player.source === 'followed' ? roomTeamKey : null);
@@ -434,12 +554,25 @@ export function createArenaServer({
           });
         }
 
+        // PATCH /api/rooms/:code/players/:playerId (hide or unhide player)
+        const playerMatch = /^players\/([^/]+)$/.exec(subRoute);
+        if (method === 'PATCH' && playerMatch) {
+          const playerId = decodeURIComponent(playerMatch[1]);
+          const body = await readJsonBody(req);
+          const updated = store.setPlayerHidden(roomCode, playerId, Boolean(body.hidden));
+          await store.flush();
+          return sendJson(res, 200, {
+            ok: true,
+            player: { id: updated.id, name: updated.name, hidden: Boolean(updated.hidden) },
+          });
+        }
+
         // DELETE /api/rooms/:code/players/:playerId
-        const deleteMatch = /^players\/([^/]+)$/.exec(subRoute);
-        if (method === 'DELETE' && deleteMatch) {
-          const playerId = decodeURIComponent(deleteMatch[1]);
+        if (method === 'DELETE' && playerMatch) {
+          const playerId = decodeURIComponent(playerMatch[1]);
           const token = req.headers['x-player-token'] || url.searchParams.get('token') || '';
-          store.removePlayer(roomCode, playerId, String(token));
+          const roomAdminToken = req.headers['x-room-admin-token'] || '';
+          store.removePlayer(roomCode, playerId, String(token), String(roomAdminToken));
           await store.flush();
           return sendJson(res, 200, { ok: true });
         }
@@ -452,7 +585,12 @@ export function createArenaServer({
       serveStaticFile(pathname, res);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Neočekávaná chyba serveru.';
-      const status = /nenalezen|neplatn|zadej|existuje|oprávnění|příliš velký|chybí/i.test(msg) ? 400 : 500;
+      const status =
+        /nenalezen|neplatn|zadej|existuje|oprávnění|příliš velký|chybí|nelze|pouze.*správce|neodpovídá|nebyla založena|nemá správce/i.test(
+          msg
+        )
+          ? 400
+          : 500;
       sendJson(res, status, { error: msg });
     }
   });

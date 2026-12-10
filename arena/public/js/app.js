@@ -81,6 +81,36 @@ function removeSavedPlayerToken(roomCode, playerId) {
   }
 }
 
+function getRoomAdminToken(roomCode) {
+  try {
+    const map = JSON.parse(localStorage.getItem('arena_room_admin_tokens') || '{}');
+    return map[roomCode] || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRoomAdminToken(roomCode, token) {
+  if (!token) return;
+  try {
+    const map = JSON.parse(localStorage.getItem('arena_room_admin_tokens') || '{}');
+    map[roomCode] = token;
+    localStorage.setItem('arena_room_admin_tokens', JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+function removeRoomAdminToken(roomCode) {
+  try {
+    const map = JSON.parse(localStorage.getItem('arena_room_admin_tokens') || '{}');
+    delete map[roomCode];
+    localStorage.setItem('arena_room_admin_tokens', JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
 async function apiFetch(url, options = {}) {
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
@@ -98,6 +128,9 @@ const els = {
   roomTitle: document.getElementById('roomTitle'),
   roomCodeDisplay: document.getElementById('roomCodeDisplay'),
   roomSwitchBtn: document.getElementById('roomSwitchBtn'),
+  deviceIdentityBtn: document.getElementById('deviceIdentityBtn'),
+  deviceIdentityLabel: document.getElementById('deviceIdentityLabel'),
+  adminManageBtn: document.getElementById('adminManageBtn'),
   copyInviteBtn: document.getElementById('copyInviteBtn'),
   syncRoomBtn: document.getElementById('syncRoomBtn'),
   syncDot: document.getElementById('syncDot'),
@@ -120,6 +153,7 @@ const els = {
   timelineDateLabel: document.getElementById('timelineDateLabel'),
   playerCountTag: document.getElementById('playerCountTag'),
   standingsList: document.getElementById('standingsList'),
+  hiddenPlayersBar: document.getElementById('hiddenPlayersBar'),
   overtakeList: document.getElementById('overtakeList'),
   teamPlanList: document.getElementById('teamPlanList'),
   questsBoard: document.getElementById('questsBoard'),
@@ -170,6 +204,31 @@ const els = {
   clearAllFollowedBtn: document.getElementById('clearAllFollowedBtn'),
   createRoomBtn: document.getElementById('createRoomBtn'),
   roomError: document.getElementById('roomError'),
+  // Identity Modal
+  identityModalBackdrop: document.getElementById('identityModalBackdrop'),
+  closeIdentityModalBtn: document.getElementById('closeIdentityModalBtn'),
+  identityPickerList: document.getElementById('identityPickerList'),
+  skipIdentityBtn: document.getElementById('skipIdentityBtn'),
+  openAdminFromIdentityBtn: document.getElementById('openAdminFromIdentityBtn'),
+  // Admin Modal
+  adminModalBackdrop: document.getElementById('adminModalBackdrop'),
+  closeAdminModalBtn: document.getElementById('closeAdminModalBtn'),
+  adminModalTitle: document.getElementById('adminModalTitle'),
+  adminModalSub: document.getElementById('adminModalSub'),
+  adminUnlockForm: document.getElementById('adminUnlockForm'),
+  adminUnlockApiKey: document.getElementById('adminUnlockApiKey'),
+  adminUnlockError: document.getElementById('adminUnlockError'),
+  cancelAdminUnlockBtn: document.getElementById('cancelAdminUnlockBtn'),
+  submitAdminUnlockBtn: document.getElementById('submitAdminUnlockBtn'),
+  adminPanelBody: document.getElementById('adminPanelBody'),
+  adminLoadFollowedBtn: document.getElementById('adminLoadFollowedBtn'),
+  adminFollowedWrap: document.getElementById('adminFollowedWrap'),
+  adminFollowedCount: document.getElementById('adminFollowedCount'),
+  adminAddSelectedBtn: document.getElementById('adminAddSelectedBtn'),
+  adminFollowedList: document.getElementById('adminFollowedList'),
+  adminPlayersList: document.getElementById('adminPlayersList'),
+  adminDeleteRoomBtn: document.getElementById('adminDeleteRoomBtn'),
+  adminPanelError: document.getElementById('adminPanelError'),
   toast: document.getElementById('toast'),
 };
 
@@ -228,11 +287,13 @@ async function loadRaceSnapshot({ keepFrame = false } = {}) {
     state.frameIndex = keepFrame ? Math.min(state.frameIndex, maxFrame) : maxFrame;
 
     renderHeaderAndTotals();
+    renderHiddenPlayers();
     renderOvertakeFeed();
     renderDecisions();
     renderTeamPlan();
     renderQuestsBoard();
     renderCurrentFrame();
+    maybePromptDeviceIdentity();
   } catch (err) {
     if (state.roomCode !== 'DEMO-POLO') {
       showToast(`${err.message} Přepínám na DEMO-POLO.`);
@@ -241,6 +302,109 @@ async function loadRaceSnapshot({ keepFrame = false } = {}) {
     }
     showToast(err.message);
   }
+}
+
+function renderHiddenPlayers() {
+  const hiddenList = state.snapshot?.hiddenPlayers || [];
+  if (!els.hiddenPlayersBar) return;
+
+  if (hiddenList.length === 0) {
+    els.hiddenPlayersBar.hidden = true;
+    els.hiddenPlayersBar.innerHTML = '';
+    return;
+  }
+
+  const roomAdminToken = getRoomAdminToken(state.roomCode);
+  els.hiddenPlayersBar.hidden = false;
+  els.hiddenPlayersBar.innerHTML = `
+    <div class="hidden-players-head">Skrytí hráči (${hiddenList.length})</div>
+    <div class="hidden-players-chips">
+      ${hiddenList
+        .map((p) => {
+          const savedToken = getSavedPlayerToken(state.roomCode, p.id);
+          const canDelete = !p.isDemo && (Boolean(savedToken) || Boolean(roomAdminToken));
+          return `
+            <div class="hidden-player-chip">
+              <span class="hidden-player-dot" style="background: ${escapeHtml(p.color || '#0EA5E9')}"></span>
+              <span class="hidden-player-name">${escapeHtml(p.name)}</span>
+              <button
+                type="button"
+                class="hidden-chip-btn unhide-player-btn"
+                data-player-id="${escapeHtml(p.id)}"
+                data-player-name="${escapeHtml(p.name)}"
+                title="Znovu zobrazit hráče v závodě"
+              >
+                Zobrazit
+              </button>
+              ${
+                canDelete
+                  ? `<button
+                       type="button"
+                       class="hidden-chip-btn is-danger delete-hidden-player-btn"
+                       data-player-id="${escapeHtml(p.id)}"
+                       data-player-name="${escapeHtml(p.name)}"
+                       title="Trvale smazat hráče z místnosti (jen správce)"
+                       aria-label="Smazat ${escapeHtml(p.name)}"
+                     >✕</button>`
+                  : ''
+              }
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+
+  els.hiddenPlayersBar.querySelectorAll('.unhide-player-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pid = btn.dataset.playerId;
+      const pname = btn.dataset.playerName || 'Hráč';
+      btn.disabled = true;
+      try {
+        await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/players/${encodeURIComponent(pid)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ hidden: false }),
+        });
+        showToast(`${pname} je opět zobrazen(a) v závodě.`);
+        await loadRaceSnapshot();
+      } catch (err) {
+        showToast(err.message);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  els.hiddenPlayersBar.querySelectorAll('.delete-hidden-player-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pid = btn.dataset.playerId;
+      const pname = btn.dataset.playerName || 'hráče';
+      if (
+        !window.confirm(
+          `Opravdu trvale smazat hráče „${pname}“ z této místnosti? Ostatní hráči ho už nebudou moct zobrazit zpět.\n\n(Platí jen pro tuto webovou stránku – v Intervals.icu se nic nezmění.)`
+        )
+      ) {
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const headers = {};
+        const savedToken = getSavedPlayerToken(state.roomCode, pid);
+        const adminTok = getRoomAdminToken(state.roomCode);
+        if (savedToken) headers['x-player-token'] = savedToken;
+        if (adminTok) headers['x-room-admin-token'] = adminTok;
+        await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/players/${encodeURIComponent(pid)}`, {
+          method: 'DELETE',
+          headers,
+        });
+        removeSavedPlayerToken(state.roomCode, pid);
+        showToast(`Hráč „${pname}“ byl trvale smazán z místnosti.`);
+        await loadRaceSnapshot();
+      } catch (err) {
+        showToast(err.message);
+        btn.disabled = false;
+      }
+    });
+  });
 }
 
 function renderHeaderAndTotals() {
@@ -267,6 +431,23 @@ function renderHeaderAndTotals() {
   els.playerCountTag.textContent =
     count === 1 ? '1 hráč' : count >= 2 && count <= 4 ? `${count} hráči` : `${count} hráčů`;
   els.canvasEmpty.hidden = count > 0;
+
+  // Device identity pill
+  if (els.deviceIdentityBtn && els.deviceIdentityLabel) {
+    const showIdentity = !snap.room.isDemo && count > 0;
+    els.deviceIdentityBtn.hidden = !showIdentity;
+    if (showIdentity) {
+      const me = getResolvedDevicePlayer();
+      els.deviceIdentityLabel.textContent = me ? me.name : 'Kdo jsi?';
+      els.deviceIdentityBtn.classList.toggle('is-identified', Boolean(me));
+    }
+  }
+
+  // Admin button (visible to room admin on non-demo rooms)
+  if (els.adminManageBtn) {
+    const isAdmin = !snap.room.isDemo && Boolean(getRoomAdminToken(snap.room.code));
+    els.adminManageBtn.hidden = !isAdmin;
+  }
 }
 
 function renderCurrentFrame({ announceOvertakes = false } = {}) {
@@ -325,6 +506,7 @@ function renderCurrentFrame({ announceOvertakes = false } = {}) {
 
 function renderStandingsList(players) {
   const leaderVal = players.length > 0 ? players[0].currentValue : 0;
+  const deviceMe = getResolvedDevicePlayer();
 
   if (players.length === 0) {
     els.standingsList.innerHTML =
@@ -340,6 +522,7 @@ function renderStandingsList(players) {
         rank === 1 ? 'Lídr závodu' : `-${formatMetricValue(gap, state.metric)}`;
       const selectedClass = p.id === state.selectedPlayerId ? 'is-selected' : '';
       const rankClass = rank <= 3 ? `rank-${rank}` : '';
+      const isMeTag = deviceMe && deviceMe.id === p.id ? '<span class="me-pill">Ty</span>' : '';
 
       const questMeta =
         state.layer === 'all' && p.questStats?.completed > 0
@@ -351,7 +534,7 @@ function renderStandingsList(players) {
           <span class="rank-badge ${rankClass}">#${rank}</span>
           <span class="cap-chip" style="background: ${escapeHtml(p.color)}">${escapeHtml(p.capNumber)}</span>
           <div class="standing-info">
-            <div class="standing-name">${escapeHtml(p.name)}</div>
+            <div class="standing-name">${escapeHtml(p.name)} ${isMeTag}</div>
             <div class="standing-meta">
               <span>CTL ${p.wellness?.ctl ?? 0}</span>
               ${questMeta}
@@ -407,30 +590,76 @@ function getSavedFollowedIdentity(roomCode) {
 function saveFollowedIdentity(roomCode, playerId) {
   try {
     const map = JSON.parse(localStorage.getItem('arena_followed_identity') || '{}');
-    map[roomCode] = playerId;
+    if (playerId) map[roomCode] = playerId;
+    else delete map[roomCode];
     localStorage.setItem('arena_followed_identity', JSON.stringify(map));
   } catch {
     // ignore
   }
 }
 
+function hasDismissedIdentityPrompt(roomCode) {
+  try {
+    return sessionStorage.getItem(`arena_identity_dismissed_${roomCode}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function dismissIdentityPrompt(roomCode) {
+  try {
+    sessionStorage.setItem(`arena_identity_dismissed_${roomCode}`, '1');
+  } catch {
+    // ignore
+  }
+}
+
+function getResolvedDevicePlayer() {
+  const standings = state.snapshot?.standings || [];
+  const savedId = getSavedFollowedIdentity(state.roomCode);
+  if (savedId) {
+    const found = standings.find((p) => p.id === savedId);
+    if (found) return found;
+  }
+  for (const p of standings) {
+    if (getSavedPlayerToken(state.roomCode, p.id)) return p;
+  }
+  return null;
+}
+
 function getActivePlayerForDecisions() {
   const standings = state.snapshot?.standings || [];
-  // 1. Prefer player connected by this browser (saved personal playerToken)
+  const followedPlayers = standings.filter((p) => p.source === 'followed');
+  const savedId = getSavedFollowedIdentity(state.roomCode);
+
+  // 1. If device explicitly picked a player identity in this room
+  if (savedId) {
+    const chosen = standings.find((p) => p.id === savedId);
+    if (chosen) {
+      const token = getSavedPlayerToken(state.roomCode, chosen.id) || '';
+      if (chosen.source === 'followed') {
+        return { player: chosen, token, isFollowedMode: true, followedPlayers };
+      }
+      if (token || chosen.isDemo) {
+        return { player: chosen, token, isFollowedMode: false };
+      }
+    }
+  }
+
+  // 2. Prefer player connected by this browser (saved personal playerToken)
   for (const p of standings) {
     const token = getSavedPlayerToken(state.roomCode, p.id);
     if (token) {
       return { player: p, token, isFollowedMode: false };
     }
   }
-  // 2. If room has followed players (imported via 1 team API key), use saved device identity or first followed player
-  const followedPlayers = standings.filter((p) => p.source === 'followed');
+
+  // 3. If room has followed players (imported via 1 team API key), default to first followed player
   if (followedPlayers.length > 0) {
-    const savedId = getSavedFollowedIdentity(state.roomCode);
-    const chosen = followedPlayers.find((p) => p.id === savedId) || followedPlayers[0];
-    return { player: chosen, token: '', isFollowedMode: true, followedPlayers };
+    return { player: followedPlayers[0], token: '', isFollowedMode: true, followedPlayers };
   }
-  // 3. In DEMO-POLO allow testing directly as first demo player
+
+  // 4. In DEMO-POLO allow testing directly as first demo player
   if (state.snapshot?.room?.isDemo && standings.length > 0) {
     const demoPlayer = standings.find((p) => p.isDemo) || standings[0];
     return { player: demoPlayer, token: '', isFollowedMode: false };
@@ -757,6 +986,8 @@ function renderDecisions() {
   els.decisionsList.querySelectorAll('.decision-player-select').forEach((sel) => {
     sel.addEventListener('change', () => {
       saveFollowedIdentity(state.roomCode, sel.value);
+      renderHeaderAndTotals();
+      renderCurrentFrame();
       renderDecisions();
     });
   });
@@ -1045,28 +1276,76 @@ function openPlayerDrawer(playerId) {
   `;
 
   const savedToken = getSavedPlayerToken(state.roomCode, player.id);
-  els.drawerFooter.innerHTML = savedToken
-    ? `<span class="field-hint">Tvůj připojený účet</span>
-       <button type="button" class="btn btn-danger" id="leaveRaceBtn">Odebrat z místnosti</button>`
-    : `<span class="field-hint">Pořadí #${player.rank} · Série ${player.streak} dnů</span>`;
+  const roomAdminToken = getRoomAdminToken(state.roomCode);
+  const canDelete = !player.isDemo && (Boolean(savedToken) || Boolean(roomAdminToken));
 
-  const leaveBtn = document.getElementById('leaveRaceBtn');
-  if (leaveBtn) {
-    leaveBtn.addEventListener('click', async () => {
+  els.drawerFooter.innerHTML = `
+    <span class="field-hint">
+      ${savedToken ? 'Tvůj připojený účet' : `Pořadí #${player.rank} · Série ${player.streak} dnů`}
+    </span>
+    <div class="drawer-footer-actions">
+      <button type="button" class="btn btn-ghost btn-sm" id="hidePlayerBtn" title="Dočasně skrýt ze závodu (lze zobrazit zpět)">
+        Skrýt hráče
+      </button>
+      ${
+        canDelete
+          ? '<button type="button" class="btn btn-danger btn-sm" id="leaveRaceBtn" title="Trvale smazat z této stránky (v Intervals.icu se nic nezmění)">Smazat z místnosti</button>'
+          : ''
+      }
+    </div>
+  `;
+
+  const hideBtn = document.getElementById('hidePlayerBtn');
+  if (hideBtn) {
+    hideBtn.addEventListener('click', async () => {
+      hideBtn.disabled = true;
       try {
         await apiFetch(
           `/api/rooms/${encodeURIComponent(state.roomCode)}/players/${encodeURIComponent(player.id)}`,
           {
+            method: 'PATCH',
+            body: JSON.stringify({ hidden: true }),
+          }
+        );
+        closePlayerDrawer();
+        showToast(`Hráč „${player.name}“ byl skryt. Kdykoliv ho lze znovu zobrazit.`);
+        await loadRaceSnapshot();
+      } catch (err) {
+        showToast(err.message);
+        hideBtn.disabled = false;
+      }
+    });
+  }
+
+  const leaveBtn = document.getElementById('leaveRaceBtn');
+  if (leaveBtn) {
+    leaveBtn.addEventListener('click', async () => {
+      if (
+        !window.confirm(
+          `Opravdu trvale smazat hráče „${player.name}“ z této místnosti? Ostatní hráči ho už nebudou moct zobrazit zpět.\n\n(Smazání platí jen na této stránce – v Intervals.icu se nic nezmění.)`
+        )
+      ) {
+        return;
+      }
+      leaveBtn.disabled = true;
+      try {
+        const headers = {};
+        if (savedToken) headers['x-player-token'] = savedToken;
+        if (roomAdminToken) headers['x-room-admin-token'] = roomAdminToken;
+        await apiFetch(
+          `/api/rooms/${encodeURIComponent(state.roomCode)}/players/${encodeURIComponent(player.id)}`,
+          {
             method: 'DELETE',
-            headers: { 'x-player-token': savedToken },
+            headers,
           }
         );
         removeSavedPlayerToken(state.roomCode, player.id);
         closePlayerDrawer();
-        showToast('Účet byl odebrán z místnosti.');
+        showToast(`Hráč „${player.name}“ byl trvale smazán z místnosti.`);
         await loadRaceSnapshot();
       } catch (err) {
         showToast(err.message);
+        leaveBtn.disabled = false;
       }
     });
   }
@@ -1120,17 +1399,59 @@ async function openRoomModal() {
   try {
     const data = await apiFetch('/api/rooms');
     els.roomList.innerHTML = data.rooms
-      .map(
-        (r) => `
-        <li class="room-list-item" data-room-code="${escapeHtml(r.code)}">
-          <div>
-            <strong>${escapeHtml(r.name)}</strong>
-            <div class="workout-sub">${r.playerCount} hráčů${r.isDemo ? ' · Ukázková liga' : ''}</div>
-          </div>
-          <span class="room-pill-code">${escapeHtml(r.code)}</span>
-        </li>
-      `
-      )
+      .map((r) => {
+        const hiddenInfo = r.hiddenCount > 0 ? ` · ${r.hiddenCount} skrytých` : '';
+        const adminToken = getRoomAdminToken(r.code);
+        const isAdmin = !r.isDemo && Boolean(adminToken);
+        const canDelete = !r.isDemo && (isAdmin || !r.hasAdminToken);
+        const canUnlockAdmin = !r.isDemo && !isAdmin && r.hasTeamApiKey;
+        const adminBadge = isAdmin ? '<span class="admin-inline-badge">👑 Správce</span>' : '';
+
+        const manageBtnHtml = isAdmin
+          ? `<button
+               type="button"
+               class="btn btn-ghost btn-sm open-room-admin-btn"
+               data-room-code="${escapeHtml(r.code)}"
+               title="Spravovat hráče a místnost"
+             >
+               Správa
+             </button>`
+          : canUnlockAdmin
+            ? `<button
+                 type="button"
+                 class="btn btn-ghost btn-sm unlock-room-admin-btn"
+                 data-room-code="${escapeHtml(r.code)}"
+                 title="Přihlásit se jako správce přes API klíč"
+               >
+                 🔑 Správce
+               </button>`
+            : '';
+
+        const deleteBtnHtml = canDelete
+          ? `<button
+               type="button"
+               class="btn btn-danger btn-sm delete-room-btn"
+               data-room-code="${escapeHtml(r.code)}"
+               data-room-name="${escapeHtml(r.name)}"
+               title="Trvale smazat místnost z webu"
+             >
+               Smazat
+             </button>`
+          : '';
+        return `
+          <li class="room-list-item ${r.code === state.roomCode ? 'is-current' : ''}" data-room-code="${escapeHtml(r.code)}">
+            <div>
+              <strong>${escapeHtml(r.name)} ${adminBadge}</strong>
+              <div class="workout-sub">${r.playerCount} hráčů${hiddenInfo}${r.isDemo ? ' · Ukázková liga' : ''}</div>
+            </div>
+            <div class="room-list-right">
+              <span class="room-pill-code">${escapeHtml(r.code)}</span>
+              ${manageBtnHtml}
+              ${deleteBtnHtml}
+            </div>
+          </li>
+        `;
+      })
       .join('');
 
     els.roomList.querySelectorAll('.room-list-item').forEach((item) => {
@@ -1140,10 +1461,312 @@ async function openRoomModal() {
         loadRaceSnapshot();
       });
     });
+
+    els.roomList.querySelectorAll('.open-room-admin-btn, .unlock-room-admin-btn').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const code = btn.dataset.roomCode;
+        els.roomModalBackdrop.hidden = true;
+        if (state.roomCode !== code) {
+          state.roomCode = code;
+          await loadRaceSnapshot();
+        }
+        openAdminModal();
+      });
+    });
+
+    els.roomList.querySelectorAll('.delete-room-btn').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const code = btn.dataset.roomCode;
+        const name = btn.dataset.roomName || code;
+        if (
+          !window.confirm(
+            `Opravdu trvale smazat místnost „${name}“ (${code}) včetně všech uložených dat na této stránce?\n\n(V Intervals.icu se nic nezmění.)`
+          )
+        ) {
+          return;
+        }
+        btn.disabled = true;
+        try {
+          const headers = {};
+          const adminToken = getRoomAdminToken(code);
+          if (adminToken) headers['x-room-admin-token'] = adminToken;
+          await apiFetch(`/api/rooms/${encodeURIComponent(code)}`, {
+            method: 'DELETE',
+            headers,
+          });
+          removeRoomAdminToken(code);
+          showToast(`Místnost „${name}“ byla smazána.`);
+          if (state.roomCode === code) {
+            state.roomCode = 'DEMO-POLO';
+            await loadRaceSnapshot();
+          }
+          await openRoomModal();
+        } catch (err) {
+          els.roomError.textContent = err.message;
+          els.roomError.hidden = false;
+          btn.disabled = false;
+        }
+      });
+    });
   } catch (err) {
     els.roomError.textContent = err.message;
     els.roomError.hidden = false;
   }
+}
+
+// Device Identity Modal ("Kdo jsi v této místnosti?")
+function maybePromptDeviceIdentity() {
+  const snap = state.snapshot;
+  if (!snap || snap.room.isDemo) return;
+  if (!Array.isArray(snap.standings) || snap.standings.length === 0) return;
+  if (getResolvedDevicePlayer()) return;
+  if (hasDismissedIdentityPrompt(snap.room.code)) return;
+  // Don't interrupt if another modal is already open
+  if (
+    !els.roomModalBackdrop.hidden ||
+    !els.joinModalBackdrop.hidden ||
+    (els.adminModalBackdrop && !els.adminModalBackdrop.hidden)
+  ) {
+    return;
+  }
+  openIdentityModal();
+}
+
+function openIdentityModal() {
+  const snap = state.snapshot;
+  if (!snap || !els.identityModalBackdrop || !els.identityPickerList) return;
+
+  const currentMe = getResolvedDevicePlayer();
+  const players = snap.standings || [];
+
+  els.identityPickerList.innerHTML =
+    players.length > 0
+      ? players
+          .map((p) => {
+            const isSelected = currentMe && currentMe.id === p.id;
+            return `
+              <button
+                type="button"
+                class="identity-option-btn ${isSelected ? 'is-selected' : ''}"
+                data-player-id="${escapeHtml(p.id)}"
+                data-player-name="${escapeHtml(p.name)}"
+              >
+                <span class="cap-chip" style="background: ${escapeHtml(p.color || '#0EA5E9')}">${escapeHtml(p.capNumber || '1')}</span>
+                <span class="identity-option-name">${escapeHtml(p.name)}</span>
+                ${isSelected ? '<span class="me-pill">Vybráno</span>' : '<span class="identity-option-arrow">→</span>'}
+              </button>
+            `;
+          })
+          .join('')
+      : '<p class="field-hint">V místnosti zatím nejsou žádní viditelní hráči.</p>';
+
+  els.identityPickerList.querySelectorAll('.identity-option-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pid = btn.dataset.playerId;
+      const pname = btn.dataset.playerName || 'Hráč';
+      saveFollowedIdentity(state.roomCode, pid);
+      closeIdentityModal();
+      renderHeaderAndTotals();
+      renderCurrentFrame();
+      renderDecisions();
+      showToast(`Nastaveno pro toto zařízení: ${pname}. U Rozhodování se teď nabídneš automaticky.`);
+    });
+  });
+
+  if (els.openAdminFromIdentityBtn) {
+    const isAdmin = Boolean(getRoomAdminToken(snap.room.code));
+    const showAdminLink = !snap.room.isDemo && (isAdmin || snap.room.hasTeamApiKey);
+    els.openAdminFromIdentityBtn.hidden = !showAdminLink;
+    els.openAdminFromIdentityBtn.textContent = isAdmin
+      ? '👑 Správa místnosti'
+      : '👑 Jsem správce místnosti';
+  }
+
+  els.identityModalBackdrop.hidden = false;
+}
+
+function closeIdentityModal() {
+  if (els.identityModalBackdrop) els.identityModalBackdrop.hidden = true;
+}
+
+// Room Admin Management Modal
+let adminLoadedFollowed = [];
+
+function openAdminModal() {
+  const snap = state.snapshot;
+  if (!snap || snap.room.isDemo || !els.adminModalBackdrop) return;
+
+  const adminToken = getRoomAdminToken(snap.room.code);
+  if (els.adminUnlockError) els.adminUnlockError.hidden = true;
+  if (els.adminPanelError) els.adminPanelError.hidden = true;
+  if (els.adminFollowedWrap) els.adminFollowedWrap.hidden = true;
+  adminLoadedFollowed = [];
+
+  if (adminToken) {
+    if (els.adminModalTitle) els.adminModalTitle.textContent = `👑 Správce · ${snap.room.name}`;
+    if (els.adminUnlockForm) els.adminUnlockForm.hidden = true;
+    if (els.adminPanelBody) els.adminPanelBody.hidden = false;
+    renderAdminPlayersList();
+  } else {
+    if (els.adminModalTitle) els.adminModalTitle.textContent = `🔑 Přihlášení správce · ${snap.room.name}`;
+    if (els.adminUnlockForm) els.adminUnlockForm.hidden = false;
+    if (els.adminPanelBody) els.adminPanelBody.hidden = true;
+    if (els.adminUnlockApiKey) els.adminUnlockApiKey.value = '';
+  }
+
+  els.adminModalBackdrop.hidden = false;
+}
+
+function closeAdminModal() {
+  if (els.adminModalBackdrop) els.adminModalBackdrop.hidden = true;
+}
+
+function renderAdminPlayersList() {
+  const snap = state.snapshot;
+  if (!snap || !els.adminPlayersList) return;
+
+  const visible = (snap.standings || []).map((p) => ({ ...p, hidden: false }));
+  const hidden = (snap.hiddenPlayers || []).map((p) => ({ ...p, hidden: true }));
+  const all = [...visible, ...hidden];
+
+  if (all.length === 0) {
+    els.adminPlayersList.innerHTML =
+      '<li class="overtake-item"><span>V místnosti zatím nejsou žádní hráči. Načti sledované výše.</span></li>';
+    return;
+  }
+
+  els.adminPlayersList.innerHTML = all
+    .map(
+      (p) => `
+      <li class="admin-player-row ${p.hidden ? 'is-hidden' : ''}">
+        <div class="admin-player-info">
+          <span class="cap-chip" style="background: ${escapeHtml(p.color || '#0EA5E9')}">${escapeHtml(p.capNumber || '1')}</span>
+          <div>
+            <strong>${escapeHtml(p.name)}</strong>
+            <div class="workout-sub">${p.hidden ? 'Skrytý v závodě' : 'Viditelný v závodě'}</div>
+          </div>
+        </div>
+        <div class="admin-player-actions">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm admin-toggle-hide-btn"
+            data-player-id="${escapeHtml(p.id)}"
+            data-player-name="${escapeHtml(p.name)}"
+            data-next-hidden="${p.hidden ? 'false' : 'true'}"
+          >
+            ${p.hidden ? 'Zobrazit' : 'Skrýt'}
+          </button>
+          <button
+            type="button"
+            class="btn btn-danger btn-sm admin-delete-player-btn"
+            data-player-id="${escapeHtml(p.id)}"
+            data-player-name="${escapeHtml(p.name)}"
+          >
+            Smazat
+          </button>
+        </div>
+      </li>
+    `
+    )
+    .join('');
+
+  els.adminPlayersList.querySelectorAll('.admin-toggle-hide-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pid = btn.dataset.playerId;
+      const pname = btn.dataset.playerName || 'Hráč';
+      const nextHidden = btn.dataset.nextHidden === 'true';
+      btn.disabled = true;
+      try {
+        await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/players/${encodeURIComponent(pid)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ hidden: nextHidden }),
+        });
+        await loadRaceSnapshot({ keepFrame: true });
+        renderAdminPlayersList();
+        showToast(nextHidden ? `Hráč „${pname}“ byl skryt.` : `Hráč „${pname}“ je opět viditelný.`);
+      } catch (err) {
+        if (els.adminPanelError) {
+          els.adminPanelError.textContent = err.message;
+          els.adminPanelError.hidden = false;
+        }
+        btn.disabled = false;
+      }
+    });
+  });
+
+  els.adminPlayersList.querySelectorAll('.admin-delete-player-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pid = btn.dataset.playerId;
+      const pname = btn.dataset.playerName || 'hráče';
+      if (
+        !window.confirm(
+          `Opravdu trvale smazat hráče „${pname}“ z místnosti? Ostatní hráči ho už nebudou moct zobrazit zpět.\n\n(Smazání platí jen na této stránce – v Intervals.icu se nic nezmění.)`
+        )
+      ) {
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const headers = {};
+        const adminToken = getRoomAdminToken(state.roomCode);
+        const savedToken = getSavedPlayerToken(state.roomCode, pid);
+        if (adminToken) headers['x-room-admin-token'] = adminToken;
+        if (savedToken) headers['x-player-token'] = savedToken;
+        await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/players/${encodeURIComponent(pid)}`, {
+          method: 'DELETE',
+          headers,
+        });
+        removeSavedPlayerToken(state.roomCode, pid);
+        await loadRaceSnapshot({ keepFrame: true });
+        renderAdminPlayersList();
+        showToast(`Hráč „${pname}“ byl trvale smazán z místnosti.`);
+      } catch (err) {
+        if (els.adminPanelError) {
+          els.adminPanelError.textContent = err.message;
+          els.adminPanelError.hidden = false;
+        }
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function renderAdminFollowedList() {
+  if (!els.adminFollowedWrap || !els.adminFollowedList || !els.adminFollowedCount) return;
+  if (adminLoadedFollowed.length === 0) {
+    els.adminFollowedWrap.hidden = true;
+    els.adminFollowedList.innerHTML = '';
+    return;
+  }
+
+  const addableCount = adminLoadedFollowed.filter((a) => !a.inRoom || a.hidden).length;
+  els.adminFollowedWrap.hidden = false;
+  els.adminFollowedCount.textContent = `${adminLoadedFollowed.length} sledovaných (${addableCount} lze přidat)`;
+  els.adminFollowedList.innerHTML = adminLoadedFollowed
+    .map((a) => {
+      const alreadyVisible = a.inRoom && !a.hidden;
+      const statusTag = alreadyVisible
+        ? '<span class="followed-status-tag">V místnosti</span>'
+        : a.hidden
+          ? '<span class="followed-status-tag is-warn">Skrytý</span>'
+          : '<span class="followed-status-tag is-new">Nový</span>';
+      return `
+        <label class="followed-athlete-item ${alreadyVisible ? 'is-in-room' : ''}">
+          <input
+            type="checkbox"
+            name="adminFollowedAthlete"
+            value="${escapeHtml(a.athleteId)}"
+            data-name="${escapeHtml(a.name)}"
+            ${alreadyVisible ? 'disabled' : 'checked'}
+          />
+          <span class="followed-athlete-name">${escapeHtml(a.name)}</span>
+          ${statusTag}
+        </label>
+      `;
+    })
+    .join('');
 }
 
 // Event Listeners
@@ -1438,6 +2061,9 @@ els.createRoomForm.addEventListener('submit', async (e) => {
       }),
     });
     state.roomCode = res.room.code;
+    if (res.roomAdminToken) {
+      saveRoomAdminToken(res.room.code, res.roomAdminToken);
+    }
     els.newRoomName.value = '';
     els.newRoomCode.value = '';
     if (els.newRoomTeamApiKey) els.newRoomTeamApiKey.value = '';
@@ -1447,7 +2073,7 @@ els.createRoomForm.addEventListener('submit', async (e) => {
     await loadRaceSnapshot();
     const importInfo =
       res.importedCount > 0 ? ` Načteno ${res.importedCount} sledovaných hráčů.` : '';
-    showToast(`Týmová místnost ${res.room.code} vytvořena!${importInfo}`);
+    showToast(`Místnost ${res.room.code} vytvořena! Máš status Správce (👑).${importInfo}`);
   } catch (err) {
     els.roomError.textContent = err.message;
     els.roomError.hidden = false;
@@ -1459,6 +2085,194 @@ els.createRoomForm.addEventListener('submit', async (e) => {
   }
 });
 
+// Device Identity Modal Listeners
+if (els.deviceIdentityBtn) {
+  els.deviceIdentityBtn.addEventListener('click', openIdentityModal);
+}
+if (els.closeIdentityModalBtn) {
+  els.closeIdentityModalBtn.addEventListener('click', () => {
+    dismissIdentityPrompt(state.roomCode);
+    closeIdentityModal();
+  });
+}
+if (els.skipIdentityBtn) {
+  els.skipIdentityBtn.addEventListener('click', () => {
+    dismissIdentityPrompt(state.roomCode);
+    closeIdentityModal();
+  });
+}
+if (els.identityModalBackdrop) {
+  els.identityModalBackdrop.addEventListener('click', (e) => {
+    if (e.target === els.identityModalBackdrop) {
+      dismissIdentityPrompt(state.roomCode);
+      closeIdentityModal();
+    }
+  });
+}
+if (els.openAdminFromIdentityBtn) {
+  els.openAdminFromIdentityBtn.addEventListener('click', () => {
+    dismissIdentityPrompt(state.roomCode);
+    closeIdentityModal();
+    openAdminModal();
+  });
+}
+
+// Room Admin Modal Listeners
+if (els.adminManageBtn) {
+  els.adminManageBtn.addEventListener('click', openAdminModal);
+}
+if (els.closeAdminModalBtn) {
+  els.closeAdminModalBtn.addEventListener('click', closeAdminModal);
+}
+if (els.cancelAdminUnlockBtn) {
+  els.cancelAdminUnlockBtn.addEventListener('click', closeAdminModal);
+}
+if (els.adminModalBackdrop) {
+  els.adminModalBackdrop.addEventListener('click', (e) => {
+    if (e.target === els.adminModalBackdrop) closeAdminModal();
+  });
+}
+
+if (els.adminUnlockForm) {
+  els.adminUnlockForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (els.adminUnlockError) els.adminUnlockError.hidden = true;
+    const apiKey = els.adminUnlockApiKey?.value.trim() || '';
+    if (els.submitAdminUnlockBtn) {
+      els.submitAdminUnlockBtn.disabled = true;
+      els.submitAdminUnlockBtn.textContent = 'Ověřuji…';
+    }
+    try {
+      const res = await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/admin/verify`, {
+        method: 'POST',
+        body: JSON.stringify({ apiKey }),
+      });
+      if (res.roomAdminToken) {
+        saveRoomAdminToken(state.roomCode, res.roomAdminToken);
+      }
+      renderHeaderAndTotals();
+      renderHiddenPlayers();
+      openAdminModal();
+      showToast('Status Správce (👑) odemčen pro toto zařízení.');
+    } catch (err) {
+      if (els.adminUnlockError) {
+        els.adminUnlockError.textContent = err.message;
+        els.adminUnlockError.hidden = false;
+      }
+    } finally {
+      if (els.submitAdminUnlockBtn) {
+        els.submitAdminUnlockBtn.disabled = false;
+        els.submitAdminUnlockBtn.textContent = 'Ověřit a odemknout správce';
+      }
+    }
+  });
+}
+
+if (els.adminLoadFollowedBtn) {
+  els.adminLoadFollowedBtn.addEventListener('click', async () => {
+    if (els.adminPanelError) els.adminPanelError.hidden = true;
+    const adminToken = getRoomAdminToken(state.roomCode);
+    els.adminLoadFollowedBtn.disabled = true;
+    els.adminLoadFollowedBtn.textContent = 'Načítám…';
+    try {
+      const data = await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/admin/followed`, {
+        method: 'POST',
+        headers: adminToken ? { 'x-room-admin-token': adminToken } : {},
+        body: JSON.stringify({}),
+      });
+      adminLoadedFollowed = data.athletes || [];
+      renderAdminFollowedList();
+      if (adminLoadedFollowed.length === 0) {
+        showToast('Na tomto API účtu nebyli nalezeni žádní sledovaní sportovci.');
+      }
+    } catch (err) {
+      if (els.adminPanelError) {
+        els.adminPanelError.textContent = err.message;
+        els.adminPanelError.hidden = false;
+      }
+    } finally {
+      els.adminLoadFollowedBtn.disabled = false;
+      els.adminLoadFollowedBtn.textContent = 'Načíst sledované';
+    }
+  });
+}
+
+if (els.adminAddSelectedBtn) {
+  els.adminAddSelectedBtn.addEventListener('click', async () => {
+    if (els.adminPanelError) els.adminPanelError.hidden = true;
+    const selectedAthletes = [];
+    els.adminFollowedList
+      ?.querySelectorAll('input[name="adminFollowedAthlete"]:checked:not(:disabled)')
+      .forEach((cb) => {
+        selectedAthletes.push({
+          athleteId: cb.value,
+          name: cb.dataset.name || cb.value,
+        });
+      });
+
+    if (selectedAthletes.length === 0) {
+      showToast('Zaškrtni alespoň jednoho nového nebo skrytého hráče.');
+      return;
+    }
+
+    const adminToken = getRoomAdminToken(state.roomCode);
+    els.adminAddSelectedBtn.disabled = true;
+    els.adminAddSelectedBtn.textContent = `Přidávám (${selectedAthletes.length})…`;
+    try {
+      const res = await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/admin/players`, {
+        method: 'POST',
+        headers: adminToken ? { 'x-room-admin-token': adminToken } : {},
+        body: JSON.stringify({ selectedAthletes }),
+      });
+      await loadRaceSnapshot({ keepFrame: true });
+      renderAdminPlayersList();
+      if (els.adminFollowedWrap) els.adminFollowedWrap.hidden = true;
+      showToast(`Přidáno ${res.importedCount} hráčů do místnosti.`);
+    } catch (err) {
+      if (els.adminPanelError) {
+        els.adminPanelError.textContent = err.message;
+        els.adminPanelError.hidden = false;
+      }
+    } finally {
+      els.adminAddSelectedBtn.disabled = false;
+      els.adminAddSelectedBtn.textContent = '+ Přidat vybrané';
+    }
+  });
+}
+
+if (els.adminDeleteRoomBtn) {
+  els.adminDeleteRoomBtn.addEventListener('click', async () => {
+    const snap = state.snapshot;
+    if (!snap || snap.room.isDemo) return;
+    if (
+      !window.confirm(
+        `Opravdu trvale smazat místnost „${snap.room.name}“ (${snap.room.code}) včetně všech uložených dat na této stránce?\n\n(V Intervals.icu se nic nezmění.)`
+      )
+    ) {
+      return;
+    }
+    const adminToken = getRoomAdminToken(snap.room.code);
+    els.adminDeleteRoomBtn.disabled = true;
+    try {
+      await apiFetch(`/api/rooms/${encodeURIComponent(snap.room.code)}`, {
+        method: 'DELETE',
+        headers: adminToken ? { 'x-room-admin-token': adminToken } : {},
+      });
+      removeRoomAdminToken(snap.room.code);
+      closeAdminModal();
+      showToast(`Místnost „${snap.room.name}“ byla smazána.`);
+      state.roomCode = 'DEMO-POLO';
+      await loadRaceSnapshot();
+    } catch (err) {
+      if (els.adminPanelError) {
+        els.adminPanelError.textContent = err.message;
+        els.adminPanelError.hidden = false;
+      }
+      els.adminDeleteRoomBtn.disabled = false;
+    }
+  });
+}
+
 els.closeDrawerBtn.addEventListener('click', closePlayerDrawer);
 els.playerDrawerBackdrop.addEventListener('click', (e) => {
   if (e.target === els.playerDrawerBackdrop) closePlayerDrawer();
@@ -1468,6 +2282,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeJoinModal();
     closePlayerDrawer();
+    closeIdentityModal();
+    closeAdminModal();
     els.roomModalBackdrop.hidden = true;
   }
 });
