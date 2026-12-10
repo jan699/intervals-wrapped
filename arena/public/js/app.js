@@ -24,6 +24,7 @@ const LAYER_ACCENTS = {
   water: '#0EA5E9',
   cycling: '#FF5A36',
   strength: '#F59E0B',
+  running: '#A855F7',
   all: '#10B981',
 };
 
@@ -1192,8 +1193,8 @@ function renderTeamPlan() {
     byDay.get(ev.date).push(ev);
   }
 
-  const layerNames = { water: 'Voda', cycling: 'Kolo', strength: 'Síla', other: 'Ostatní' };
-  const layerColors = { water: '#0EA5E9', cycling: '#FF5A36', strength: '#F59E0B', other: '#94A3B8' };
+  const layerNames = { water: 'Voda', cycling: 'Kolo', strength: 'Síla', running: 'Běh', other: 'Ostatní' };
+  const layerColors = { water: '#0EA5E9', cycling: '#FF5A36', strength: '#F59E0B', running: '#A855F7', other: '#94A3B8' };
 
   const normalizePlanKey = (name, layer) =>
     `${layer}:${String(name || '')
@@ -1425,11 +1426,12 @@ function openPlayerDrawer(playerId) {
     { key: 'water', label: 'Kanoepolo & Kajak', color: '#0EA5E9' },
     { key: 'cycling', label: 'Cyklistika', color: '#FF5A36' },
     { key: 'strength', label: 'Síla & Posilovna', color: '#F59E0B' },
+    { key: 'running', label: 'Běh', color: '#A855F7' },
   ];
 
   const layerBarsHtml = layers
     .map((l) => {
-      const st = player.layerStats[l.key];
+      const st = player.layerStats[l.key] || { load: 0, time: 0, distance: 0, sessions: 0 };
       const pct = Math.min(100, Math.round((st.load / totalLoad) * 100));
       return `
         <div class="layer-bar-row">
