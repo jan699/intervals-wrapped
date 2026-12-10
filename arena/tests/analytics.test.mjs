@@ -144,3 +144,12 @@ test('completed planned workouts award quest bonus in overall race and populate 
   assert.equal(allSnap.teamPlan[0].isRace, true);
 });
 
+test('classifySportLayer recognizes Czech stretching, strength without diacritics, and custom descriptions', () => {
+  assert.equal(classifySportLayer('Other', 'Večerní protahování'), 'strength');
+  assert.equal(classifySportLayer('Other', 'Ranní strečink', 'ramena a záda'), 'strength');
+  assert.equal(classifySportLayer('Other', 'Trénink doma', 'shyby, kliky a core'), 'strength');
+  assert.equal(classifySportLayer('Other', 'Sila horni casti'), 'strength');
+  assert.equal(classifySportLayer('Other', 'Kompenzační cvičení'), 'strength');
+});
+
+
