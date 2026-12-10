@@ -72,8 +72,11 @@ export class RaceCanvas {
 
   resize() {
     const parent = this.canvas.parentElement;
-    const width = Math.max(320, parent ? parent.clientWidth : 800);
-    const dynamicHeight = Math.max(380, Math.min(560, 96 + this.players.length * 52));
+    const width = Math.max(280, parent ? parent.clientWidth : 800);
+    const isCompact = width < 540;
+    const dynamicHeight = isCompact
+      ? Math.max(300, Math.min(500, 82 + this.players.length * 46))
+      : Math.max(380, Math.min(560, 96 + this.players.length * 52));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     this.width = width;
@@ -167,12 +170,13 @@ export class RaceCanvas {
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
+    const isCompact = w < 540;
     ctx.clearRect(0, 0, w, h);
 
-    const padLeft = 86;
-    const padRight = 104;
-    const padTop = 50;
-    const padBottom = 42;
+    const padLeft = isCompact ? 48 : 86;
+    const padRight = isCompact ? 34 : 104;
+    const padTop = isCompact ? 38 : 50;
+    const padBottom = isCompact ? 28 : 42;
     const trackWidth = Math.max(120, w - padLeft - padRight);
     const trackHeight = Math.max(160, h - padTop - padBottom);
 
@@ -214,7 +218,7 @@ export class RaceCanvas {
       const isSelected = p.id === this.selectedPlayerId;
       const isHovered = p.id === this.hoveredPlayerId;
 
-      this.hitBoxes.push({ id: p.id, x, y, r: 46, ry: Math.min(26, laneGap * 0.45) });
+      this.hitBoxes.push({ id: p.id, x, y, r: isCompact ? 56 : 46, ry: Math.min(28, laneGap * 0.48) });
 
       // Subtle lane guide
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
@@ -225,9 +229,15 @@ export class RaceCanvas {
       ctx.stroke();
 
       // Rank pill on left margin
-      this.drawLeftRankLabel(ctx, padLeft - 46, y, i + 1, p.color, isSelected);
+      this.drawLeftRankLabel(ctx, isCompact ? 22 : padLeft - 46, y, i + 1, p.color, isSelected);
 
-      // Draw sport-specific racer avatar
+      // Draw sport-specific racer avatar (scaled slightly on narrow mobile screens)
+      ctx.save();
+      if (isCompact) {
+        ctx.translate(x, y);
+        ctx.scale(0.8, 0.8);
+        ctx.translate(-x, -y);
+      }
       if (this.layer === 'water') {
         this.drawKayakRacer(ctx, x, y, p, st, isSelected || isHovered);
       } else if (this.layer === 'cycling') {
@@ -237,9 +247,10 @@ export class RaceCanvas {
       } else {
         this.drawAllRoundRacer(ctx, x, y, p, st, isSelected || isHovered);
       }
+      ctx.restore();
 
       // Name & score pill near racer
-      this.drawRacerTag(ctx, x, y, p, isSelected || isHovered, w);
+      this.drawRacerTag(ctx, x, y, p, isSelected || isHovered, w, padLeft);
     }
   }
 
@@ -775,24 +786,29 @@ export class RaceCanvas {
     ctx.restore();
   }
 
-  drawRacerTag(ctx, x, y, player, highlighted, canvasWidth) {
+  drawRacerTag(ctx, x, y, player, highlighted, canvasWidth, padLeft = 86) {
+    const isCompact = canvasWidth < 540;
     const scoreText = formatMetricValue(player.currentValue ?? player.score, this.metric);
-    const label = `${player.name} · ${scoreText}`;
+    const shortName = isCompact
+      ? String(player.name || '').split(' ')[0].slice(0, 11)
+      : player.name;
+    const label = `${shortName} · ${scoreText}`;
 
     ctx.save();
-    ctx.font = `${highlighted ? '700' : '600'} 11.5px "Inter", sans-serif`;
+    ctx.font = `${highlighted ? '700' : '600'} ${isCompact ? '10.5px' : '11.5px'} "Inter", sans-serif`;
     const textW = ctx.measureText(label).width;
-    const pillW = textW + 14;
-    const pillH = 20;
+    const pillW = textW + (isCompact ? 10 : 14);
+    const pillH = isCompact ? 18 : 20;
+    const offset = isCompact ? 24 : 34;
 
-    // Place label to the right unless near right edge, then place above-left
-    let lx = x + 34;
-    let ly = y - pillH / 2;
-    if (lx + pillW > canvasWidth - 10) {
-      lx = Math.max(88, x - pillW - 34);
+    // Place label to the right unless near right edge, then place left of racer
+    let lx = x + offset;
+    const ly = y - pillH / 2;
+    if (lx + pillW > canvasWidth - 8) {
+      lx = Math.max(padLeft, x - pillW - offset);
     }
 
-    ctx.fillStyle = highlighted ? 'rgba(8, 17, 27, 0.94)' : 'rgba(8, 17, 27, 0.72)';
+    ctx.fillStyle = highlighted ? 'rgba(8, 17, 27, 0.94)' : 'rgba(8, 17, 27, 0.76)';
     ctx.strokeStyle = highlighted ? player.color : 'rgba(148, 184, 218, 0.2)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -803,7 +819,7 @@ export class RaceCanvas {
     ctx.fillStyle = '#f1f6fb';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, lx + 7, ly + pillH / 2 + 0.5);
+    ctx.fillText(label, lx + (isCompact ? 5 : 7), ly + pillH / 2 + 0.5);
     ctx.restore();
   }
 }
