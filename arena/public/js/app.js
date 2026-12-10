@@ -161,6 +161,14 @@ const els = {
   createRoomForm: document.getElementById('createRoomForm'),
   newRoomName: document.getElementById('newRoomName'),
   newRoomCode: document.getElementById('newRoomCode'),
+  newRoomTeamApiKey: document.getElementById('newRoomTeamApiKey'),
+  loadFollowedBtn: document.getElementById('loadFollowedBtn'),
+  followedPickerWrap: document.getElementById('followedPickerWrap'),
+  followedCountLabel: document.getElementById('followedCountLabel'),
+  followedAthletesList: document.getElementById('followedAthletesList'),
+  selectAllFollowedBtn: document.getElementById('selectAllFollowedBtn'),
+  clearAllFollowedBtn: document.getElementById('clearAllFollowedBtn'),
+  createRoomBtn: document.getElementById('createRoomBtn'),
   roomError: document.getElementById('roomError'),
   toast: document.getElementById('toast'),
 };
@@ -387,19 +395,45 @@ function renderOvertakeFeed() {
     .join('');
 }
 
+function getSavedFollowedIdentity(roomCode) {
+  try {
+    const map = JSON.parse(localStorage.getItem('arena_followed_identity') || '{}');
+    return map[roomCode] || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveFollowedIdentity(roomCode, playerId) {
+  try {
+    const map = JSON.parse(localStorage.getItem('arena_followed_identity') || '{}');
+    map[roomCode] = playerId;
+    localStorage.setItem('arena_followed_identity', JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
 function getActivePlayerForDecisions() {
   const standings = state.snapshot?.standings || [];
-  // Prefer player connected by this browser (saved playerToken)
+  // 1. Prefer player connected by this browser (saved personal playerToken)
   for (const p of standings) {
     const token = getSavedPlayerToken(state.roomCode, p.id);
     if (token) {
-      return { player: p, token };
+      return { player: p, token, isFollowedMode: false };
     }
   }
-  // In DEMO-POLO allow testing directly as first demo player
+  // 2. If room has followed players (imported via 1 team API key), use saved device identity or first followed player
+  const followedPlayers = standings.filter((p) => p.source === 'followed');
+  if (followedPlayers.length > 0) {
+    const savedId = getSavedFollowedIdentity(state.roomCode);
+    const chosen = followedPlayers.find((p) => p.id === savedId) || followedPlayers[0];
+    return { player: chosen, token: '', isFollowedMode: true, followedPlayers };
+  }
+  // 3. In DEMO-POLO allow testing directly as first demo player
   if (state.snapshot?.room?.isDemo && standings.length > 0) {
     const demoPlayer = standings.find((p) => p.isDemo) || standings[0];
-    return { player: demoPlayer, token: '' };
+    return { player: demoPlayer, token: '', isFollowedMode: false };
   }
   return null;
 }
@@ -463,15 +497,30 @@ function renderDecisions() {
       `;
     } else {
       const selectedChoice = myAnswer?.choice === 'B' ? 'B' : myAnswer?.choice === 'A' ? 'A' : '';
-      const canSyncApi = activePlayer.source === 'api' && !activePlayer.isDemo;
+      const canSyncApi = (activePlayer.source === 'api' || activePlayer.source === 'followed') && !activePlayer.isDemo;
+      const followedPickerHtml = activeCtx?.isFollowedMode
+        ? `<div class="decision-player-picker">
+             <span>Kdo odpovídá (uloží se pro toto zařízení):</span>
+             <select class="decision-player-select" aria-label="Vyber své jméno">
+               ${activeCtx.followedPlayers
+                 .map(
+                   (fp) =>
+                     `<option value="${escapeHtml(fp.id)}" ${fp.id === activePlayer.id ? 'selected' : ''}>${escapeHtml(fp.name)}</option>`
+                 )
+                 .join('')}
+             </select>
+           </div>`
+        : '';
+
       const syncCheckboxHtml = canSyncApi
         ? `<label class="sync-checkbox">
              <input type="checkbox" name="syncToIntervals" checked />
-             <span>Zapsat do mého Intervals.icu (<strong>${escapeHtml(activePlayer.name)}</strong> · uloženo v zařízení)</span>
+             <span>Zapsat i do Intervals.icu (<strong>${escapeHtml(activePlayer.name)}</strong>)</span>
            </label>`
         : `<span class="field-hint">Odpovídáš jako <strong>${escapeHtml(activePlayer.name)}</strong>${activePlayer.isDemo ? ' (Demo)' : ''}</span>`;
 
       formHtml = `
+        ${followedPickerHtml}
         <form class="decision-form" data-decision-key="${escapeHtml(dec.key)}">
           <input type="hidden" name="choice" value="${escapeHtml(selectedChoice)}" />
           <div class="choice-row">
@@ -702,6 +751,14 @@ function renderDecisions() {
   // Bind inline device login buttons
   els.decisionsList.querySelectorAll('.open-join-inline-btn').forEach((btn) => {
     btn.addEventListener('click', openJoinModal);
+  });
+
+  // Bind followed player identity selector (remembered on device)
+  els.decisionsList.querySelectorAll('.decision-player-select').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      saveFollowedIdentity(state.roomCode, sel.value);
+      renderDecisions();
+    });
   });
 }
 
@@ -1279,26 +1336,126 @@ els.enterCodeForm.addEventListener('submit', async (e) => {
   }
 });
 
+let loadedFollowedAthletes = [];
+
+function renderFollowedPicker() {
+  if (!els.followedPickerWrap || !els.followedAthletesList) return;
+  if (loadedFollowedAthletes.length === 0) {
+    els.followedPickerWrap.hidden = true;
+    return;
+  }
+  els.followedPickerWrap.hidden = false;
+  els.followedCountLabel.textContent = `Vyber hráče (${loadedFollowedAthletes.length} nalezeno)`;
+  els.followedAthletesList.innerHTML = loadedFollowedAthletes
+    .map(
+      (a) => `
+      <label class="followed-athlete-item">
+        <input type="checkbox" name="followedAthlete" value="${escapeHtml(a.athleteId)}" data-name="${escapeHtml(a.name)}" checked />
+        <span class="followed-athlete-name">${escapeHtml(a.name)}${a.isSelf ? ' (já)' : ''}</span>
+      </label>
+    `
+    )
+    .join('');
+}
+
+if (els.loadFollowedBtn) {
+  els.loadFollowedBtn.addEventListener('click', async () => {
+    els.roomError.hidden = true;
+    els.loadFollowedBtn.disabled = true;
+    els.loadFollowedBtn.textContent = 'Načítám…';
+    try {
+      const apiKey = els.newRoomTeamApiKey?.value.trim() || '';
+      const res = await apiFetch('/api/intervals/followed', {
+        method: 'POST',
+        body: JSON.stringify({ apiKey }),
+      });
+      loadedFollowedAthletes = Array.isArray(res.athletes) ? res.athletes : [];
+      renderFollowedPicker();
+      if (loadedFollowedAthletes.length === 0) {
+        els.roomError.textContent = 'Pod tímto API klíčem nebyli nalezeni žádní sledovaní sportovci.';
+        els.roomError.hidden = false;
+      }
+    } catch (err) {
+      els.roomError.textContent = err.message;
+      els.roomError.hidden = false;
+    } finally {
+      els.loadFollowedBtn.disabled = false;
+      els.loadFollowedBtn.textContent = 'Načíst sledované';
+    }
+  });
+}
+
+if (els.selectAllFollowedBtn) {
+  els.selectAllFollowedBtn.addEventListener('click', () => {
+    els.followedAthletesList
+      ?.querySelectorAll('input[type="checkbox"]')
+      .forEach((cb) => {
+        cb.checked = true;
+      });
+  });
+}
+
+if (els.clearAllFollowedBtn) {
+  els.clearAllFollowedBtn.addEventListener('click', () => {
+    els.followedAthletesList
+      ?.querySelectorAll('input[type="checkbox"]')
+      .forEach((cb) => {
+        cb.checked = false;
+      });
+  });
+}
+
 els.createRoomForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   els.roomError.hidden = true;
+
+  const selectedAthletes = [];
+  els.followedAthletesList
+    ?.querySelectorAll('input[name="followedAthlete"]:checked')
+    .forEach((cb) => {
+      selectedAthletes.push({
+        athleteId: cb.value,
+        name: cb.dataset.name || cb.value,
+      });
+    });
+
+  if (els.createRoomBtn) {
+    els.createRoomBtn.disabled = true;
+    els.createRoomBtn.textContent =
+      selectedAthletes.length > 0
+        ? `Vytvářím a stahuji ${selectedAthletes.length} hráčů…`
+        : 'Vytvářím…';
+  }
+
   try {
     const res = await apiFetch('/api/rooms', {
       method: 'POST',
       body: JSON.stringify({
         name: els.newRoomName.value.trim(),
         code: els.newRoomCode.value.trim(),
+        teamApiKey: els.newRoomTeamApiKey?.value.trim() || '',
+        selectedAthletes,
       }),
     });
     state.roomCode = res.room.code;
     els.newRoomName.value = '';
     els.newRoomCode.value = '';
+    if (els.newRoomTeamApiKey) els.newRoomTeamApiKey.value = '';
+    loadedFollowedAthletes = [];
+    renderFollowedPicker();
     els.roomModalBackdrop.hidden = true;
     await loadRaceSnapshot();
-    showToast(`Týmová místnost ${res.room.code} vytvořena! Pošli kód spoluhráčům.`);
+    const importInfo =
+      res.importedCount > 0 ? ` Načteno ${res.importedCount} sledovaných hráčů.` : '';
+    showToast(`Týmová místnost ${res.room.code} vytvořena!${importInfo}`);
   } catch (err) {
     els.roomError.textContent = err.message;
     els.roomError.hidden = false;
+  } finally {
+    if (els.createRoomBtn) {
+      els.createRoomBtn.disabled = false;
+      els.createRoomBtn.textContent = 'Vytvořit místnost';
+    }
   }
 });
 

@@ -5,8 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { buildRaceSnapshot, METRICS, SPORT_LAYERS } from './analytics.js';
 import { createFirebasePersistenceFromEnv } from './firebase.js';
 import {
+  fetchFollowedAthletes,
   markDecisionDoneInIntervals,
   parseIntervalsCsv,
+  postActivityMessageInIntervals,
   syncAthleteFromIntervals,
 } from './intervals.js';
 import { ArenaStore } from './store.js';
@@ -88,6 +90,8 @@ export function createArenaServer({
   dataDir,
   syncFn = syncAthleteFromIntervals,
   markDecisionFn = markDecisionDoneInIntervals,
+  fetchFollowedFn = fetchFollowedAthletes,
+  postMessageFn = postActivityMessageInIntervals,
   remotePersistence = undefined,
 } = {}) {
   const resolvedDataDir = dataDir || process.env.DATA_DIR || path.resolve(__dirname, '..', 'data');
@@ -115,9 +119,23 @@ export function createArenaServer({
         return sendJson(res, 200, {
           ok: true,
           storage: store.storageMode,
+          hasTeamApiKey: Boolean(process.env.INTERVALS_TEAM_API_KEY),
           layers: SPORT_LAYERS,
           metrics: METRICS,
         });
+      }
+
+      // List followed / coached athletes from Intervals.icu using 1 API key
+      if (method === 'POST' && pathname === '/api/intervals/followed') {
+        const body = await readJsonBody(req);
+        const apiKey = String(body.apiKey || process.env.INTERVALS_TEAM_API_KEY || '').trim();
+        if (!apiKey) {
+          return sendJson(res, 400, {
+            error: 'Zadej svůj Intervals.icu API klíč (nebo nastav INTERVALS_TEAM_API_KEY na serveru).',
+          });
+        }
+        const athletes = await fetchFollowedFn({ apiKey });
+        return sendJson(res, 200, { athletes });
       }
 
       // List rooms (demo + created rooms)
@@ -125,10 +143,50 @@ export function createArenaServer({
         return sendJson(res, 200, { rooms: store.listRooms() });
       }
 
-      // Create a new room
+      // Create a new room (optionally importing checked followed athletes via 1 team API key)
       if (method === 'POST' && pathname === '/api/rooms') {
         const body = await readJsonBody(req);
-        const room = store.createRoom({ name: body.name, code: body.code });
+        const teamApiKey = String(body.teamApiKey || process.env.INTERVALS_TEAM_API_KEY || '').trim();
+        const selectedAthletes = Array.isArray(body.selectedAthletes) ? body.selectedAthletes : [];
+
+        const room = store.createRoom({
+          name: body.name,
+          code: body.code,
+          teamApiKey: selectedAthletes.length > 0 && teamApiKey ? teamApiKey : null,
+        });
+
+        let importedCount = 0;
+        const importErrors = [];
+        if (selectedAthletes.length > 0 && teamApiKey) {
+          for (const item of selectedAthletes) {
+            const athleteId = String(item?.athleteId || item?.id || '').trim();
+            if (!athleteId) continue;
+            try {
+              const synced = await syncFn({ athleteId, apiKey: teamApiKey });
+              const displayName =
+                String(item?.name || '').replace(/\s*\(já\)\s*$/i, '').trim() ||
+                synced.profileName ||
+                athleteId;
+              store.upsertPlayer(room.code, {
+                name: displayName,
+                athleteId: synced.athleteId,
+                source: 'followed',
+                activities: synced.activities,
+                wellness: synced.wellness,
+                events: synced.events || [],
+                omittedStravaCount: synced.omittedStravaCount,
+              });
+              importedCount += 1;
+            } catch (err) {
+              importErrors.push({
+                athleteId,
+                name: item?.name || athleteId,
+                error: err instanceof Error ? err.message : 'Nepodařilo se načíst.',
+              });
+            }
+          }
+        }
+
         await store.flush();
         return sendJson(res, 201, {
           room: {
@@ -136,8 +194,10 @@ export function createArenaServer({
             name: room.name,
             createdAt: room.createdAt,
             isDemo: false,
-            playerCount: 0,
+            playerCount: room.players.length,
           },
+          importedCount,
+          importErrors,
         });
       }
 
@@ -231,21 +291,25 @@ export function createArenaServer({
           });
         }
 
-        // POST /api/rooms/:code/sync (refresh all API-connected players in room)
+        // POST /api/rooms/:code/sync (refresh all API & followed players in room)
         if (method === 'POST' && subRoute === 'sync') {
           const room = store.getRoom(roomCode);
           if (!room) {
             return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
           }
 
+          const roomTeamKey = store.getRoomTeamApiKey(room);
           const results = [];
           for (const player of room.players) {
-            if (player.source !== 'api' || !player.encryptedApiKey) continue;
+            const personalKey =
+              player.source === 'api' && player.encryptedApiKey ? store.getPlayerApiKey(player) : null;
+            const keyToUse = personalKey || (player.source === 'followed' ? roomTeamKey : null);
+            if (!keyToUse) continue;
+
             try {
-              const apiKey = store.getPlayerApiKey(player);
               const synced = await syncFn({
                 athleteId: player.athleteId || '0',
-                apiKey,
+                apiKey: keyToUse,
               });
               store.updatePlayerSyncData(room.code, player.id, synced);
               const evList = Array.isArray(synced.events) ? synced.events : [];
@@ -281,7 +345,7 @@ export function createArenaServer({
           });
         }
 
-        // POST /api/rooms/:code/decisions/answer (submit A/B answer + optional Mark done in Intervals.icu)
+        // POST /api/rooms/:code/decisions/answer (submit A/B answer + optional Mark done or comment in Intervals.icu)
         if (method === 'POST' && subRoute === 'decisions/answer') {
           const room = store.getRoom(roomCode);
           if (!room) {
@@ -294,7 +358,8 @@ export function createArenaServer({
           if (!player) {
             return sendJson(res, 404, { error: 'Hráč nebyl v místnosti nalezen.' });
           }
-          if (!player.isDemo && (!player.playerToken || player.playerToken !== token)) {
+          const isFollowed = player.source === 'followed';
+          if (!player.isDemo && !isFollowed && (!player.playerToken || player.playerToken !== token)) {
             return sendJson(res, 403, { error: 'Nemáš oprávnění odpovídat za tohoto hráče.' });
           }
 
@@ -302,21 +367,50 @@ export function createArenaServer({
           let intervalsSyncError = null;
           let createdActivityId = null;
 
-          const shouldSync = body.syncToIntervals !== false && player.source === 'api' && player.encryptedApiKey;
-          if (shouldSync) {
+          const personalKey =
+            player.source === 'api' && player.encryptedApiKey ? store.getPlayerApiKey(player) : null;
+          const roomTeamKey = store.getRoomTeamApiKey(room);
+          const keyToUse = personalKey || (isFollowed ? roomTeamKey : null);
+
+          if (body.syncToIntervals !== false && keyToUse) {
             try {
-              const apiKey = store.getPlayerApiKey(player);
-              const resMark = await markDecisionFn({
-                athleteId: player.athleteId || '0',
-                apiKey,
-                event: body.eventMeta || { name: 'Rozhodování' },
-                choice: body.choice,
-                reason: body.reason,
-              });
-              syncedToIntervals = true;
-              createdActivityId = resMark?.activityId || null;
+              const eventMeta = body.eventMeta || { name: 'Rozhodování' };
+              // For followed players who already have a completed Intervals activity, post a comment on it
+              const existingRealAct = (player.activities || []).find(
+                (a) =>
+                  a &&
+                  a.id &&
+                  !String(a.id).startsWith('dec-') &&
+                  a.name === eventMeta.name &&
+                  (!eventMeta.date || a.date === eventMeta.date)
+              );
+
+              if (isFollowed && !personalKey && existingRealAct) {
+                const msgText = `[Intervals Arena · ${player.name}] Volba: ${body.choice}\nZdůvodnění: ${body.reason}`;
+                await postMessageFn({
+                  apiKey: keyToUse,
+                  activityId: existingRealAct.id,
+                  text: msgText,
+                });
+                syncedToIntervals = true;
+                createdActivityId = existingRealAct.id;
+              } else {
+                const resMark = await markDecisionFn({
+                  athleteId: player.athleteId || '0',
+                  apiKey: keyToUse,
+                  event: eventMeta,
+                  choice: body.choice,
+                  reason: body.reason,
+                });
+                syncedToIntervals = true;
+                createdActivityId = resMark?.activityId || null;
+              }
             } catch (err) {
-              intervalsSyncError = err instanceof Error ? err.message : 'Zápis do Intervals.icu se nezdařil.';
+              const rawMsg = err instanceof Error ? err.message : 'Zápis do Intervals.icu se nezdařil.';
+              intervalsSyncError =
+                isFollowed && /403/.test(rawMsg)
+                  ? 'Follow API klíč má práva jen pro čtení – odpověď je uložena v Aréně.'
+                  : rawMsg;
             }
           }
 

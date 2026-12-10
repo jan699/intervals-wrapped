@@ -144,7 +144,7 @@ export class ArenaStore {
     return this.data.rooms[clean] || null;
   }
 
-  createRoom({ name, code }) {
+  createRoom({ name, code, teamApiKey = null }) {
     const cleanName = String(name || '').trim().slice(0, 60);
     if (!cleanName) {
       throw new Error('Zadej název týmu nebo místnosti.');
@@ -161,16 +161,27 @@ export class ArenaStore {
       throw new Error(`Místnost s kódem ${finalCode} už existuje. Zvol jiný kód.`);
     }
 
+    const encryptedTeamApiKey = teamApiKey ? encryptSecret(teamApiKey, this.encKey) : null;
+
     const room = {
       code: finalCode,
       name: cleanName,
       createdAt: new Date().toISOString(),
       isDemo: false,
+      encryptedTeamApiKey,
       players: [],
+      decisionAnswers: {},
     };
     this.data.rooms[finalCode] = room;
     this.save();
     return room;
+  }
+
+  getRoomTeamApiKey(room) {
+    if (room?.encryptedTeamApiKey) {
+      return decryptSecret(room.encryptedTeamApiKey, this.encKey);
+    }
+    return process.env.INTERVALS_TEAM_API_KEY ? String(process.env.INTERVALS_TEAM_API_KEY).trim() : null;
   }
 
   upsertPlayer(roomCode, payload) {
@@ -290,7 +301,8 @@ export class ArenaStore {
     const player = room.players.find((p) => p.id === playerId);
     if (!player) throw new Error('Hráč nebyl nalezen.');
 
-    if (!player.isDemo && (!player.playerToken || player.playerToken !== playerToken)) {
+    const isFollowed = player.source === 'followed';
+    if (!player.isDemo && !isFollowed && (!player.playerToken || player.playerToken !== playerToken)) {
       throw new Error('Nemáš oprávnění odpovídat za tohoto hráče.');
     }
 
