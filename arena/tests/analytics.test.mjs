@@ -258,6 +258,67 @@ Volba: A: jedeš také na dorážku. B: chráníš střed.`;
   assert.equal(snap.decisions[0].answers[0].reason.includes('Modelová situace:'), false);
 });
 
+test('teammates moving the same Rozhodování to different days merge into ONE card with personal dates preserved', () => {
+  const room = {
+    code: 'MOVE-1',
+    name: 'CZE MU18',
+    createdAt: '2026-01-01T00:00:00Z',
+    players: [
+      {
+        id: 'p1',
+        name: 'Suk',
+        capNumber: '7',
+        color: '#0EA5E9',
+        activities: [],
+        wellness: [],
+        events: [
+          { id: '101', date: '2026-12-08', category: 'WORKOUT', type: 'Other', name: 'Rozhodování | Zakončení a zajištění', description: 'Situace...', moving_time: 480 },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Tereza',
+        capNumber: '4',
+        color: '#FF5A36',
+        activities: [
+          { id: 'act-2', date: '2026-12-10', type: 'Other', name: 'Rozhodování | Zakončení a zajištění', description: 'Moje volba: B, jistota vzadu.', moving_time: 480 },
+        ],
+        wellness: [],
+        events: [
+          { id: '102', date: '2026-12-10', category: 'WORKOUT', type: 'Other', name: 'Rozhodování | Zakončení a zajištění', description: 'Situace...', moving_time: 480 },
+        ],
+      },
+      {
+        id: 'p3',
+        name: 'Ondřej',
+        capNumber: '11',
+        color: '#F59E0B',
+        activities: [],
+        wellness: [],
+        events: [
+          { id: '103', date: '2026-12-13', category: 'WORKOUT', type: 'Other', name: 'Rozhodování | Zakončení a zajištění', description: 'Situace...', moving_time: 480 },
+        ],
+      },
+    ],
+  };
+
+  const snap = buildRaceSnapshot(room, {
+    layer: 'all',
+    metric: 'load',
+    period: '30d',
+    referenceDate: '2026-12-10',
+  });
+
+  // All 3 teammates' moved copies collapse into ONE single decision card
+  assert.equal(snap.decisions.length, 1);
+  assert.equal(snap.decisions[0].votesB, 1);
+  // Each player's own personal event date is preserved for Intervals write-back
+  assert.equal(snap.decisions[0].playerEvents.p1.date, '2026-12-08');
+  assert.equal(snap.decisions[0].playerEvents.p2.date, '2026-12-10');
+  assert.equal(snap.decisions[0].playerEvents.p3.date, '2026-12-13');
+});
+
+
 
 
 
