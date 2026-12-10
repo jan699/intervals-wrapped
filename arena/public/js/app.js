@@ -21,11 +21,11 @@ const COLOR_OPTIONS = [
 ];
 
 const LAYER_ACCENTS = {
-  water: '#0EA5E9',
-  cycling: '#FF5A36',
-  strength: '#F59E0B',
-  running: '#A855F7',
-  all: '#10B981',
+  water: '#0284C7',
+  cycling: '#EA580C',
+  strength: '#B45309',
+  running: '#C83E2B',
+  all: '#15803D',
 };
 
 const AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
@@ -519,13 +519,13 @@ function renderHeaderAndTotals() {
 
   if (els.headerMenuLabel && els.headerMenuBtn) {
     if (isAdmin && me) {
-      els.headerMenuLabel.textContent = `👑 ${me.name}`;
+      els.headerMenuLabel.textContent = `${me.name} · Správce`;
     } else if (isAdmin) {
-      els.headerMenuLabel.textContent = '👑 Správce';
+      els.headerMenuLabel.textContent = 'Správce';
     } else if (me) {
-      els.headerMenuLabel.textContent = `👤 ${me.name}`;
+      els.headerMenuLabel.textContent = me.name;
     } else {
-      els.headerMenuLabel.textContent = '☰ Menu';
+      els.headerMenuLabel.textContent = 'Menu';
     }
     els.headerMenuBtn.classList.toggle('is-admin-active', isAdmin);
     els.headerMenuBtn.classList.toggle('is-identified', Boolean(me) && !isAdmin);
@@ -1194,7 +1194,7 @@ function renderTeamPlan() {
   }
 
   const layerNames = { water: 'Voda', cycling: 'Kolo', strength: 'Síla', running: 'Běh', other: 'Ostatní' };
-  const layerColors = { water: '#0EA5E9', cycling: '#FF5A36', strength: '#F59E0B', running: '#A855F7', other: '#94A3B8' };
+  const layerColors = { water: '#0284C7', cycling: '#EA580C', strength: '#B45309', running: '#C83E2B', other: '#6B7280' };
 
   const normalizePlanKey = (name, layer) =>
     `${layer}:${String(name || '')
@@ -1423,10 +1423,10 @@ function openPlayerDrawer(playerId) {
 
   const totalLoad = Math.max(1, player.layerStats.all.load);
   const layers = [
-    { key: 'water', label: 'Kanoepolo & Kajak', color: '#0EA5E9' },
-    { key: 'cycling', label: 'Cyklistika', color: '#FF5A36' },
-    { key: 'strength', label: 'Síla & Posilovna', color: '#F59E0B' },
-    { key: 'running', label: 'Běh', color: '#A855F7' },
+    { key: 'water', label: 'Kanoepolo & Kajak', color: '#0284C7' },
+    { key: 'cycling', label: 'Cyklistika', color: '#EA580C' },
+    { key: 'strength', label: 'Síla & Posilovna', color: '#B45309' },
+    { key: 'running', label: 'Běh', color: '#C83E2B' },
   ];
 
   const layerBarsHtml = layers
@@ -1502,7 +1502,7 @@ function openPlayerDrawer(playerId) {
       </div>
       <div class="kpi-box">
         <span class="kpi-label">Quest bonus</span>
-        <strong class="kpi-value" style="color:#6ee7b7">+${qs.bonusLoad} TSS</strong>
+        <strong class="kpi-value" style="color:#15803d">+${qs.bonusLoad} TSS</strong>
       </div>
     </div>
 
