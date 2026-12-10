@@ -4,7 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildRaceSnapshot, METRICS, SPORT_LAYERS } from './analytics.js';
 import { createFirebasePersistenceFromEnv } from './firebase.js';
-import { parseIntervalsCsv, syncAthleteFromIntervals } from './intervals.js';
+import {
+  markDecisionDoneInIntervals,
+  parseIntervalsCsv,
+  syncAthleteFromIntervals,
+} from './intervals.js';
 import { ArenaStore } from './store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -83,6 +87,7 @@ function serveStaticFile(reqPath, res) {
 export function createArenaServer({
   dataDir,
   syncFn = syncAthleteFromIntervals,
+  markDecisionFn = markDecisionDoneInIntervals,
   remotePersistence = undefined,
 } = {}) {
   const resolvedDataDir = dataDir || process.env.DATA_DIR || path.resolve(__dirname, '..', 'data');
@@ -253,6 +258,65 @@ export function createArenaServer({
           return sendJson(res, 200, {
             syncedCount: results.filter((r) => r.status === 'ok').length,
             results,
+          });
+        }
+
+        // POST /api/rooms/:code/decisions/answer (submit A/B answer + optional Mark done in Intervals.icu)
+        if (method === 'POST' && subRoute === 'decisions/answer') {
+          const room = store.getRoom(roomCode);
+          if (!room) {
+            return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
+          }
+
+          const body = await readJsonBody(req);
+          const token = String(req.headers['x-player-token'] || body.playerToken || '');
+          const player = room.players.find((p) => p.id === body.playerId);
+          if (!player) {
+            return sendJson(res, 404, { error: 'Hráč nebyl v místnosti nalezen.' });
+          }
+          if (!player.isDemo && (!player.playerToken || player.playerToken !== token)) {
+            return sendJson(res, 403, { error: 'Nemáš oprávnění odpovídat za tohoto hráče.' });
+          }
+
+          let syncedToIntervals = false;
+          let intervalsSyncError = null;
+          let createdActivityId = null;
+
+          const shouldSync = body.syncToIntervals !== false && player.source === 'api' && player.encryptedApiKey;
+          if (shouldSync) {
+            try {
+              const apiKey = store.getPlayerApiKey(player);
+              const resMark = await markDecisionFn({
+                athleteId: player.athleteId || '0',
+                apiKey,
+                event: body.eventMeta || { name: 'Rozhodování' },
+                choice: body.choice,
+                reason: body.reason,
+              });
+              syncedToIntervals = true;
+              createdActivityId = resMark?.activityId || null;
+            } catch (err) {
+              intervalsSyncError = err instanceof Error ? err.message : 'Zápis do Intervals.icu se nezdařil.';
+            }
+          }
+
+          const answer = store.saveDecisionAnswer(room.code, {
+            decisionKey: String(body.decisionKey || ''),
+            playerId: player.id,
+            playerToken: token,
+            choice: body.choice,
+            reason: body.reason,
+            syncedToIntervals,
+            eventMeta: body.eventMeta || null,
+            createdActivityId,
+          });
+          await store.flush();
+
+          return sendJson(res, 200, {
+            ok: true,
+            answer,
+            syncedToIntervals,
+            intervalsSyncError,
           });
         }
 

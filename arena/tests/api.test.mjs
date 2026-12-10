@@ -105,3 +105,102 @@ test('HTTP API flow: create room, join via mocked Intervals API, never leak API 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Rozhodování decision flow: lists situation, records A/B answer, calls Intervals Mark done, and updates votes', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'intervals-arena-dec-'));
+  const today = new Date().toISOString().slice(0, 10);
+  let markedPayload = null;
+
+  const mockSyncFn = async () => ({
+    athleteId: 'i7777',
+    profileName: 'Honza Polo',
+    activities: [],
+    wellness: [],
+    events: [
+      {
+        id: '123456',
+        date: today,
+        category: 'WORKOUT',
+        type: 'Other',
+        name: 'Rozhodování #3: Střelba vs přihrávka',
+        description: 'A) Střílet\nB) Nahrát na křídlo',
+        layer: 'other',
+        moving_time: 900,
+        icu_training_load: 15,
+        paired_activity_id: null,
+      },
+    ],
+    omittedStravaCount: 0,
+  });
+
+  const mockMarkFn = async (args) => {
+    markedPayload = args;
+    return { activityId: 'act-marked-1', date: today };
+  };
+
+  const { server } = createArenaServer({
+    dataDir: tmpDir,
+    syncFn: mockSyncFn,
+    markDecisionFn: mockMarkFn,
+    remotePersistence: null,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    await fetch(`${baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Taktika', code: 'TAKT-1' }),
+    });
+
+    const joinRes = await fetch(`${baseUrl}/api/rooms/TAKT-1/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'api',
+        name: 'Honza',
+        capNumber: '7',
+        color: '#0EA5E9',
+        athleteId: '0',
+        apiKey: 'secret_dec_key',
+      }),
+    });
+    const joined = await joinRes.json();
+
+    const race1 = await (await fetch(`${baseUrl}/api/rooms/TAKT-1/race?layer=all&period=7d`)).json();
+    assert.equal(race1.decisions.length, 1);
+    assert.equal(race1.decisions[0].name, 'Rozhodování #3: Střelba vs přihrávka');
+    assert.equal(race1.decisions[0].totalVotes, 0);
+
+    const ansRes = await fetch(`${baseUrl}/api/rooms/TAKT-1/decisions/answer`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-player-token': joined.playerToken,
+      },
+      body: JSON.stringify({
+        decisionKey: race1.decisions[0].key,
+        playerId: joined.player.id,
+        choice: 'B',
+        reason: 'Křídlo je úplně volné u tyče.',
+        syncToIntervals: true,
+        eventMeta: race1.decisions[0].playerEvents[joined.player.id],
+      }),
+    });
+    assert.equal(ansRes.status, 200);
+    const ansJson = await ansRes.json();
+    assert.equal(ansJson.syncedToIntervals, true);
+    assert.equal(markedPayload.choice, 'B');
+    assert.equal(markedPayload.apiKey, 'secret_dec_key');
+
+    const race2 = await (await fetch(`${baseUrl}/api/rooms/TAKT-1/race?layer=all&period=7d`)).json();
+    assert.equal(race2.decisions[0].votesB, 1);
+    assert.equal(race2.decisions[0].answers[0].reason, 'Křídlo je úplně volné u tyče.');
+    assert.equal(race2.standings[0].questStats.completed, 1);
+  } finally {
+    server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

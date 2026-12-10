@@ -101,6 +101,10 @@ export function normalizeHydratedDb(raw) {
       ...room,
       code: room.code || code,
       players,
+      decisionAnswers:
+        room.decisionAnswers && typeof room.decisionAnswers === 'object'
+          ? room.decisionAnswers
+          : {},
     };
   }
 

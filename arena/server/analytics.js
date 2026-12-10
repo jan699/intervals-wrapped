@@ -705,6 +705,9 @@ export function buildRaceSnapshot(room, options = {}) {
       a.playerName.localeCompare(b.playerName, 'cs')
   );
 
+  // Aggregated 'Rozhodování' canoe polo tactical A/B situations
+  const decisions = buildDecisionsBoard(room, players, oldest, newest);
+
   return {
     room: {
       code: room.code,
@@ -733,5 +736,163 @@ export function buildRaceSnapshot(room, options = {}) {
     frames,
     overtakes: overtakes.slice(-24),
     teamPlan,
+    decisions,
   };
+}
+
+export function isDecisionItem(item) {
+  if (!item) return false;
+  return /rozhodov/.test(normalizeText(item.name || ''));
+}
+
+export function makeDecisionKey(name, date) {
+  const slug = normalizeText(name || 'rozhodovani')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return `${String(date || '').slice(0, 10)}:${slug}`;
+}
+
+function parseChoiceFromText(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return null;
+  if (/(?:volba|moznost|možnost|varianta|odpoved|odpověď)\s*[:=-]?\s*a\b/i.test(clean)) return 'A';
+  if (/(?:volba|moznost|možnost|varianta|odpoved|odpověď)\s*[:=-]?\s*b\b/i.test(clean)) return 'B';
+  if (/^\s*a[\s),.:-]/i.test(clean) || /^\s*a$/i.test(clean)) return 'A';
+  if (/^\s*b[\s),.:-]/i.test(clean) || /^\s*b$/i.test(clean)) return 'B';
+  return null;
+}
+
+function buildDecisionsBoard(room, players, oldest, newest) {
+  const futureEnd = parseIsoDate(newest) || new Date();
+  futureEnd.setDate(futureEnd.getDate() + 14);
+  const futureLimit = formatIsoDate(futureEnd);
+
+  const map = new Map();
+  const storedAnswers =
+    room.decisionAnswers && typeof room.decisionAnswers === 'object' ? room.decisionAnswers : {};
+
+  const ensureDecision = (key, meta) => {
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        date: meta.date,
+        name: meta.name,
+        description: meta.description || '',
+        type: meta.type || 'Other',
+        moving_time: meta.moving_time || 900,
+        answersMap: new Map(),
+        playerEvents: {},
+      });
+    }
+    const entry = map.get(key);
+    // Prefer the longest non-empty prompt description from planned events
+    if (meta.description && meta.description.length > entry.description.length && meta.isEvent) {
+      entry.description = meta.description;
+    }
+    return entry;
+  };
+
+  for (const p of players) {
+    const events = Array.isArray(p.events) ? p.events : [];
+    for (const ev of events) {
+      if (!isDecisionItem(ev)) continue;
+      const d = String(ev.date || ev.start_date_local || '').slice(0, 10);
+      if (!d || d < oldest || d > futureLimit) continue;
+      const key = makeDecisionKey(ev.name, d);
+      const entry = ensureDecision(key, {
+        date: d,
+        name: ev.name,
+        description: ev.description || '',
+        type: ev.type || 'Other',
+        moving_time: ev.moving_time || 900,
+        isEvent: true,
+      });
+      entry.playerEvents[p.id] = {
+        id: ev.id,
+        date: d,
+        name: ev.name,
+        type: ev.type || 'Other',
+        moving_time: ev.moving_time || 900,
+      };
+    }
+
+    // Detect answers already submitted directly in Intervals.icu via completed activities
+    const activities = Array.isArray(p.activities) ? p.activities : [];
+    for (const act of activities) {
+      if (!isDecisionItem(act)) continue;
+      const d = String(act.date || act.start_date_local || '').slice(0, 10);
+      if (!d || d < oldest || d > futureLimit) continue;
+      const key = makeDecisionKey(act.name, d);
+      const entry = ensureDecision(key, {
+        date: d,
+        name: act.name,
+        description: '',
+        type: act.type || 'Other',
+        moving_time: act.moving_time || 900,
+        isEvent: false,
+      });
+      if (!entry.answersMap.has(p.id)) {
+        const desc = String(act.description || '').trim();
+        const choice = parseChoiceFromText(desc);
+        entry.answersMap.set(p.id, {
+          playerId: p.id,
+          playerName: p.name,
+          capNumber: p.capNumber || '1',
+          color: p.color || '#0EA5E9',
+          choice: choice || '✓',
+          reason: desc || 'Splněno v Intervals.icu',
+          answeredAt: `${d}T12:00:00Z`,
+          syncedToIntervals: true,
+          source: 'intervals',
+        });
+      }
+    }
+  }
+
+  // Overlay answers submitted via Intervals Arena (authoritative A/B + reason)
+  const playerById = new Map(players.map((p) => [p.id, p]));
+  for (const [key, perPlayer] of Object.entries(storedAnswers)) {
+    if (!perPlayer || typeof perPlayer !== 'object') continue;
+    for (const [playerId, ans] of Object.entries(perPlayer)) {
+      const p = playerById.get(playerId);
+      if (!p || !ans) continue;
+      const entry = map.get(key);
+      if (!entry) continue;
+      entry.answersMap.set(playerId, {
+        playerId: p.id,
+        playerName: p.name,
+        capNumber: p.capNumber || '1',
+        color: p.color || '#0EA5E9',
+        choice: ans.choice || 'A',
+        reason: ans.reason || '',
+        answeredAt: ans.answeredAt || new Date().toISOString(),
+        syncedToIntervals: Boolean(ans.syncedToIntervals),
+        source: 'arena',
+      });
+    }
+  }
+
+  return [...map.values()]
+    .map((entry) => {
+      const answers = [...entry.answersMap.values()].sort((a, b) =>
+        String(b.answeredAt).localeCompare(String(a.answeredAt))
+      );
+      const votesA = answers.filter((a) => a.choice === 'A').length;
+      const votesB = answers.filter((a) => a.choice === 'B').length;
+      return {
+        key: entry.key,
+        date: entry.date,
+        name: entry.name,
+        description: entry.description,
+        type: entry.type,
+        moving_time: entry.moving_time,
+        votesA,
+        votesB,
+        totalVotes: answers.length,
+        answers,
+        playerEvents: entry.playerEvents,
+      };
+    })
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)) || a.name.localeCompare(b.name, 'cs'));
 }
