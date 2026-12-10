@@ -469,6 +469,36 @@
                 />
               </label>
             </div>
+            <div class="followed-import-box">
+              <label class="field">
+                <span>Tvůj Intervals.icu API klíč pro načtení sledovaného týmu <small>(volitelné)</small></span>
+                <div class="inline-code-form">
+                  <input
+                    type="password"
+                    id="newRoomTeamApiKey"
+                    placeholder="Vlož API klíč (nebo nech prázdné, pokud je na serveru)"
+                    autocomplete="off"
+                  />
+                  <button type="button" class="btn btn-ghost" id="loadFollowedBtn">
+                    Načíst sledované
+                  </button>
+                </div>
+              </label>
+              <p class="field-hint">
+                Načte všechny sportovce, které na Intervals.icu sleduješ – vybereš zaškrtnutím, kdo má být v místnosti. Spoluhráči pak nemusí zadávat své API klíče.
+              </p>
+              <div id="followedPickerWrap" class="followed-picker-wrap" hidden>
+                <div class="followed-picker-head">
+                  <strong id="followedCountLabel">0 sledovaných</strong>
+                  <div class="followed-picker-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" id="selectAllFollowedBtn">Vybrat vše</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="clearAllFollowedBtn">Zrušit vše</button>
+                  </div>
+                </div>
+                <div id="followedAthletesList" class="followed-athletes-list"></div>
+              </div>
+            </div>
+
             <div class="form-error" id="roomError" hidden></div>
             <div class="modal-actions">
               <button type="submit" class="btn btn-primary" id="createRoomBtn">

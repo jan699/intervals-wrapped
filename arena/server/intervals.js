@@ -188,6 +188,99 @@ export async function markDecisionDoneInIntervals({ athleteId, apiKey, event, ch
 }
 
 /**
+ * Fetches all athletes the API key owner follows or coaches (including themselves)
+ * via GET /api/v1/athlete/0/athlete-summary.json.
+ */
+export async function fetchFollowedAthletes({ apiKey }) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) {
+    throw new Error('Zadej prosím svůj Intervals.icu API klíč.');
+  }
+  const authHeader = buildAuthHeader(cleanKey);
+
+  const [selfRes, summaryRes] = await Promise.allSettled([
+    fetchIntervalsJson('/athlete/0', authHeader),
+    fetchIntervalsJson('/athlete/0/athlete-summary.json', authHeader),
+  ]);
+
+  if (summaryRes.status === 'rejected' && selfRes.status === 'rejected') {
+    throw summaryRes.reason;
+  }
+
+  const selfProfile = selfRes.status === 'fulfilled' ? selfRes.value : null;
+  const selfId = selfProfile?.id ? String(selfProfile.id) : null;
+
+  const byId = new Map();
+  if (selfId) {
+    byId.set(selfId, {
+      athleteId: selfId,
+      name: String(selfProfile?.name || `Atlet ${selfId}`).trim(),
+      isSelf: true,
+    });
+  }
+
+  const rawList =
+    summaryRes.status === 'fulfilled' && Array.isArray(summaryRes.value) ? summaryRes.value : [];
+  for (const item of rawList) {
+    if (!item) continue;
+    const id = String(item.athlete_id || item.id || '').trim();
+    if (!id) continue;
+    const name = String(item.athlete_name || item.name || `Atlet ${id}`).trim();
+    if (!byId.has(id)) {
+      byId.set(id, {
+        athleteId: id,
+        name,
+        isSelf: id === selfId,
+      });
+    }
+  }
+
+  return [...byId.values()].sort(
+    (a, b) => Number(b.isSelf) - Number(a.isSelf) || a.name.localeCompare(b.name, 'cs')
+  );
+}
+
+/**
+ * Posts a comment/note on an existing Intervals.icu activity via
+ * POST /api/v1/activity/{activityId}/messages.
+ */
+export async function postActivityMessageInIntervals({ apiKey, activityId, text }) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey || !activityId) {
+    throw new Error('Chybí API klíč nebo ID aktivity pro zápis komentáře.');
+  }
+  const authHeader = buildAuthHeader(cleanKey);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(
+      `${INTERVALS_BASE}/activity/${encodeURIComponent(String(activityId))}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'IntervalsArena/1.0',
+        },
+        body: JSON.stringify({ content: String(text || '').trim() }),
+        signal: controller.signal,
+      }
+    );
+
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`Zápis komentáře do Intervals.icu selhal (HTTP ${res.status}): ${body.slice(0, 160)}`);
+    }
+
+    return { ok: true };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Fetches athlete profile, recent activities (default 365 days), wellness (CTL/ATL),
  * and planned calendar events (past 365 days + 365 days ahead) directly from Intervals.icu.
  */
