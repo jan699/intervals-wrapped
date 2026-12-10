@@ -139,23 +139,26 @@ export async function markDecisionDoneInIntervals({ athleteId, apiKey, event, ch
     'Odesláno přes Intervals Arena',
   ].filter((line, idx, arr) => line !== '' || (idx > 0 && idx < arr.length - 1));
 
+  const durationSec = Number(event?.moving_time) > 0 ? Number(event.moving_time) : 480;
   const payload = {
     name: event?.name || 'Rozhodování',
     type: event?.type || 'Other',
     start_date_local: `${dateStr}T12:00:00`,
-    moving_time: Number(event?.moving_time) > 0 ? Number(event.moving_time) : 900,
+    moving_time: durationSec,
+    elapsed_time: durationSec,
     description: noteLines.join('\n'),
   };
 
   if (event?.id && /^\d+$/.test(String(event.id))) {
     payload.paired_event_id = Number(event.id);
+    payload.external_id = `intervals-arena-event-${event.id}`;
   }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const res = await fetch(
-      `${INTERVALS_BASE}/athlete/${encodeURIComponent(cleanId)}/activities`,
+      `${INTERVALS_BASE}/athlete/${encodeURIComponent(cleanId)}/activities/manual`,
       {
         method: 'POST',
         headers: {
@@ -171,7 +174,7 @@ export async function markDecisionDoneInIntervals({ athleteId, apiKey, event, ch
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(`Intervals.icu zápis selhal (HTTP ${res.status}): ${text.slice(0, 160)}`);
+      throw new Error(`Intervals.icu zápis selhal (HTTP ${res.status}): ${text.slice(0, 180)}`);
     }
 
     const created = await res.json().catch(() => null);

@@ -404,6 +404,14 @@ function getActivePlayerForDecisions() {
   return null;
 }
 
+function getWeekBadgeMeta(weekOffset) {
+  if (weekOffset === 0) return { label: 'Tento týden', cls: 'week-current' };
+  if (weekOffset === -1) return { label: 'Minulý týden', cls: 'week-adjacent' };
+  if (weekOffset === 1) return { label: 'Příští týden', cls: 'week-adjacent' };
+  if (weekOffset < -1) return { label: `Před ${Math.abs(weekOffset)} týdny`, cls: 'week-other' };
+  return { label: `Za ${weekOffset} týdny`, cls: 'week-other' };
+}
+
 function renderDecisions() {
   const snap = state.snapshot;
   if (!snap || !els.decisionsSection || !els.decisionsList) return;
@@ -422,110 +430,130 @@ function renderDecisions() {
   const activeCtx = getActivePlayerForDecisions();
   const activePlayer = activeCtx?.player || null;
 
-  els.decisionsList.innerHTML = decisions
-    .map((dec) => {
-      const myAnswer = activePlayer
-        ? dec.answers.find((a) => a.playerId === activePlayer.id) || null
-        : null;
-      const isRevealed = Boolean(myAnswer) || state.revealedDecisions.has(dec.key);
-      const abTotal = dec.votesA + dec.votesB;
-      const pctA = abTotal > 0 ? Math.round((dec.votesA / abTotal) * 100) : 0;
-      const pctB = abTotal > 0 ? 100 - pctA : 0;
+  const renderCard = (dec) => {
+    const myAnswer = activePlayer
+      ? dec.answers.find((a) => a.playerId === activePlayer.id) || null
+      : null;
+    const isRevealed = Boolean(myAnswer) || state.revealedDecisions.has(dec.key);
+    const isCurrentWeek = dec.weekOffset === 0;
+    const isAdjacentWeek = dec.weekOffset === -1 || dec.weekOffset === 1;
+    const shouldOpenByDefault =
+      state.revealedDecisions.has(dec.key) || (isCurrentWeek && !myAnswer);
 
-      const statusBadge = myAnswer
-        ? `<span class="quest-reward-pill is-done">✓ Odpovězeno (${escapeHtml(myAnswer.choice)})</span>`
-        : '<span class="quest-reward-pill">Quest +15 TSS</span>';
+    const weekBadge = getWeekBadgeMeta(dec.weekOffset ?? 0);
+    const abTotal = dec.votesA + dec.votesB;
+    const pctA = abTotal > 0 ? Math.round((dec.votesA / abTotal) * 100) : 0;
+    const pctB = abTotal > 0 ? 100 - pctA : 0;
 
-      const descHtml = dec.description
-        ? `<p class="decision-desc">${escapeHtml(dec.description)}</p>`
-        : '<p class="field-hint">Bez popisu situace v Intervals.icu.</p>';
+    const statusBadge = myAnswer
+      ? `<span class="quest-reward-pill is-done">✓ Odpovězeno (${escapeHtml(myAnswer.choice)})</span>`
+      : '<span class="quest-reward-pill">Quest +15 TSS</span>';
 
-      let formHtml = '';
-      if (!activePlayer) {
-        formHtml =
-          '<p class="field-hint">Pro odeslání odpovědi se nejdřív připoj přes tlačítko <strong>+ Připojit se přes API</strong> nahoře.</p>';
-      } else {
-        const selectedChoice = myAnswer?.choice === 'B' ? 'B' : myAnswer?.choice === 'A' ? 'A' : '';
-        const canSyncApi = activePlayer.source === 'api' && !activePlayer.isDemo;
-        const syncCheckboxHtml = canSyncApi
-          ? `<label class="sync-checkbox">
-               <input type="checkbox" name="syncToIntervals" checked />
-               <span>Zapsat i jako Mark done do Intervals.icu</span>
-             </label>`
-          : `<span class="field-hint">Odpovídáš jako <strong>${escapeHtml(activePlayer.name)}</strong>${activePlayer.isDemo ? ' (Demo)' : ''}</span>`;
+    const descHtml = dec.description
+      ? `<p class="decision-desc">${escapeHtml(dec.description)}</p>`
+      : '<p class="field-hint">Bez popisu situace v Intervals.icu.</p>';
 
-        formHtml = `
-          <form class="decision-form" data-decision-key="${escapeHtml(dec.key)}">
-            <input type="hidden" name="choice" value="${escapeHtml(selectedChoice)}" />
-            <div class="choice-row">
-              <button type="button" class="choice-btn ${selectedChoice === 'A' ? 'is-selected' : ''}" data-choice="A">
-                Možnost A
-              </button>
-              <button type="button" class="choice-btn ${selectedChoice === 'B' ? 'is-selected' : ''}" data-choice="B">
-                Možnost B
-              </button>
-            </div>
-            <textarea
-              class="decision-textarea"
-              name="reason"
-              placeholder="Proč je tahle varianta lepší? Napiš své zdůvodnění…"
-              maxlength="1200"
-              required
-            >${escapeHtml(myAnswer?.reason || '')}</textarea>
-            <div class="decision-form-foot">
-              ${syncCheckboxHtml}
-              <button type="submit" class="btn btn-primary btn-sm">
-                ${myAnswer ? 'Upravit odpověď' : 'Odeslat odpověď'}
-              </button>
-            </div>
-          </form>
-        `;
-      }
+    let formHtml = '';
+    if (!activePlayer) {
+      formHtml =
+        '<p class="field-hint">Pro odeslání odpovědi se nejdřív připoj přes tlačítko <strong>+ Připojit se přes API</strong> nahoře.</p>';
+    } else {
+      const selectedChoice = myAnswer?.choice === 'B' ? 'B' : myAnswer?.choice === 'A' ? 'A' : '';
+      const canSyncApi = activePlayer.source === 'api' && !activePlayer.isDemo;
+      const syncCheckboxHtml = canSyncApi
+        ? `<label class="sync-checkbox">
+             <input type="checkbox" name="syncToIntervals" checked />
+             <span>Zapsat i jako Mark done do Intervals.icu</span>
+           </label>`
+        : `<span class="field-hint">Odpovídáš jako <strong>${escapeHtml(activePlayer.name)}</strong>${activePlayer.isDemo ? ' (Demo)' : ''}</span>`;
 
-      const answersListHtml = isRevealed
-        ? dec.answers.length > 0
-          ? `<ul class="decision-answers-list">
-              ${dec.answers
-                .map((a) => {
-                  const pillCls = a.choice === 'A' ? 'choice-A' : a.choice === 'B' ? 'choice-B' : 'choice-other';
-                  const syncTag = a.syncedToIntervals ? ' · Intervals ✓' : '';
-                  return `
-                    <li class="decision-answer-item">
-                      <div class="decision-answer-head">
-                        <span><strong>${escapeHtml(a.playerName)}</strong><span class="field-hint">${syncTag}</span></span>
-                        <span class="choice-pill ${pillCls}">Volba ${escapeHtml(a.choice)}</span>
-                      </div>
-                      <div class="decision-answer-reason">${escapeHtml(a.reason)}</div>
-                    </li>
-                  `;
-                })
-                .join('')}
-            </ul>`
-          : '<p class="field-hint">Zatím nikdo neodpověděl – buď první!</p>'
-        : dec.totalVotes > 0
-          ? `<button type="button" class="btn btn-ghost btn-sm reveal-answers-btn" data-decision-key="${escapeHtml(dec.key)}">
-               Zobrazit odpovědi týmu (${dec.totalVotes})
-             </button>`
-          : '<p class="field-hint">Zatím bez odpovědí týmu.</p>';
-
-      const coachControlHtml =
-        isRevealed && dec.coachControl
-          ? `<div class="coach-control-box">
-               <strong>Kontrola trenéra:</strong> ${escapeHtml(dec.coachControl)}
-             </div>`
-          : dec.coachControl
-            ? '<p class="field-hint">🔒 Kontrola trenéra se odemkne po odeslání tvé odpovědi.</p>'
-            : '';
-
-      return `
-        <article class="decision-card ${myAnswer ? 'is-answered' : ''}">
-          <div class="decision-head">
-            <div>
-              <h3 class="decision-title">${escapeHtml(dec.name)}</h3>
-              <div class="decision-date">${formatFullDate(dec.date)} · ${dec.totalVotes} odpovědí</div>
-            </div>
-            ${statusBadge}
+      formHtml = `
+        <form class="decision-form" data-decision-key="${escapeHtml(dec.key)}">
+          <input type="hidden" name="choice" value="${escapeHtml(selectedChoice)}" />
+          <div class="choice-row">
+            <button type="button" class="choice-btn ${selectedChoice === 'A' ? 'is-selected' : ''}" data-choice="A">
+              Možnost A
+            </button>
+            <button type="button" class="choice-btn ${selectedChoice === 'B' ? 'is-selected' : ''}" data-choice="B">
+              Možnost B
+            </button>
           </div>
+          <textarea
+            class="decision-textarea"
+            name="reason"
+            placeholder="Proč je tahle varianta lepší? Napiš své zdůvodnění…"
+            maxlength="1200"
+            required
+          >${escapeHtml(myAnswer?.reason || '')}</textarea>
+          <div class="decision-form-foot">
+            ${syncCheckboxHtml}
+            <button type="submit" class="btn btn-primary btn-sm">
+              ${myAnswer ? 'Upravit odpověď' : 'Odeslat odpověď'}
+            </button>
+          </div>
+        </form>
+      `;
+    }
+
+    const answersListHtml = isRevealed
+      ? dec.answers.length > 0
+        ? `<ul class="decision-answers-list">
+            ${dec.answers
+              .map((a) => {
+                const pillCls = a.choice === 'A' ? 'choice-A' : a.choice === 'B' ? 'choice-B' : 'choice-other';
+                const syncTag = a.syncedToIntervals ? ' · Intervals ✓' : '';
+                return `
+                  <li class="decision-answer-item">
+                    <div class="decision-answer-head">
+                      <span><strong>${escapeHtml(a.playerName)}</strong><span class="field-hint">${syncTag}</span></span>
+                      <span class="choice-pill ${pillCls}">Volba ${escapeHtml(a.choice)}</span>
+                    </div>
+                    <div class="decision-answer-reason">${escapeHtml(a.reason)}</div>
+                  </li>
+                `;
+              })
+              .join('')}
+          </ul>`
+        : '<p class="field-hint">Zatím nikdo neodpověděl – buď první!</p>'
+      : dec.totalVotes > 0
+        ? `<button type="button" class="btn btn-ghost btn-sm reveal-answers-btn" data-decision-key="${escapeHtml(dec.key)}">
+             Zobrazit odpovědi týmu (${dec.totalVotes})
+           </button>`
+        : '<p class="field-hint">Zatím bez odpovědí týmu.</p>';
+
+    const coachControlHtml =
+      isRevealed && dec.coachControl
+        ? `<div class="coach-control-box">
+             <strong>Kontrola trenéra:</strong> ${escapeHtml(dec.coachControl)}
+           </div>`
+        : dec.coachControl
+          ? '<p class="field-hint">🔒 Kontrola trenéra se odemkne po odeslání tvé odpovědi.</p>'
+          : '';
+
+    const cardClasses = [
+      'decision-card',
+      myAnswer ? 'is-answered' : '',
+      isAdjacentWeek ? 'is-adjacent-week' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return `
+      <details class="${cardClasses}" ${shouldOpenByDefault ? 'open' : ''}>
+        <summary class="decision-summary">
+          <div class="decision-summary-left">
+            <div class="decision-summary-meta">
+              <span class="week-pill ${weekBadge.cls}">${escapeHtml(weekBadge.label)}</span>
+              <span class="decision-date">${formatFullDate(dec.date)} · ${dec.totalVotes} odpovědí</span>
+            </div>
+            <h3 class="decision-title">${escapeHtml(dec.name)}</h3>
+          </div>
+          <div class="decision-summary-right">
+            ${statusBadge}
+            <span class="decision-chevron" aria-hidden="true">▾</span>
+          </div>
+        </summary>
+        <div class="decision-body">
           ${descHtml}
           ${coachControlHtml}
           ${formHtml}
@@ -540,12 +568,39 @@ function renderDecisions() {
             </div>
             ${answersListHtml}
           </div>
-        </article>
-      `;
-    })
-    .join('');
+        </div>
+      </details>
+    `;
+  };
 
-  // Bind choice buttons
+  const currentWeekItems = decisions.filter((d) => (d.weekOffset ?? 0) === 0);
+  const adjacentWeekItems = decisions.filter((d) => d.weekOffset === -1 || d.weekOffset === 1);
+  const otherWeekItems = decisions.filter((d) => Math.abs(d.weekOffset ?? 0) > 1);
+
+  const visibleCardsHtml = [...currentWeekItems, ...adjacentWeekItems].map(renderCard).join('');
+  const emptyPrimaryHtml =
+    currentWeekItems.length === 0 && adjacentWeekItems.length === 0
+      ? '<p class="field-hint">V aktuálním, minulém ani příštím týdnu není žádná situace Rozhodování. Další najdeš níže po rozbalení.</p>'
+      : '';
+
+  const moreHtml =
+    otherWeekItems.length > 0
+      ? `
+        <details class="decisions-more">
+          <summary class="decisions-more-summary">
+            <span>Zobrazit další situace z jiných týdnů (${otherWeekItems.length})</span>
+            <span class="decision-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="decisions-more-list">
+            ${otherWeekItems.map(renderCard).join('')}
+          </div>
+        </details>
+      `
+      : '';
+
+  els.decisionsList.innerHTML = `${emptyPrimaryHtml}${visibleCardsHtml}${moreHtml}`;
+
+  // Bind choice buttons & submit handlers
   els.decisionsList.querySelectorAll('.decision-form').forEach((form) => {
     const choiceInput = form.querySelector('input[name="choice"]');
     form.querySelectorAll('.choice-btn').forEach((btn) => {
@@ -583,7 +638,7 @@ function renderDecisions() {
           date: dec?.date,
           name: dec?.name,
           type: dec?.type || 'Other',
-          moving_time: dec?.moving_time || 900,
+          moving_time: dec?.moving_time || 480,
         };
         const res = await apiFetch(
           `/api/rooms/${encodeURIComponent(state.roomCode)}/decisions/answer`,
