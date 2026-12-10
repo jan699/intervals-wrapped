@@ -742,7 +742,32 @@ export function buildRaceSnapshot(room, options = {}) {
 
 export function isDecisionItem(item) {
   if (!item) return false;
-  return /rozhodov/.test(normalizeText(item.name || ''));
+  if (/rozhodov/.test(normalizeText(item.name || ''))) return true;
+  return /modelova\s+situace/.test(normalizeText(item.description || ''));
+}
+
+export function splitDecisionDescription(rawDescription) {
+  const full = String(rawDescription || '').trim();
+  if (!full) return { promptText: '', coachControl: '' };
+
+  // Split out coach's official answer key ("Kontrola až po vlastní odpovědi: ...")
+  // so players don't see spoilers before submitting their own A/B decision.
+  const match = /(Kontrola\s+a[žz]\s+po\s+vlastn[ií]\s+odpov[ěe]di\s*:|Kontrola\s*:)/i.exec(full);
+  if (!match) {
+    return { promptText: full, coachControl: '' };
+  }
+
+  const idx = match.index;
+  const before = full.slice(0, idx).trim();
+  const afterAll = full.slice(idx + match[0].length).trim();
+
+  // Keep any trailing workout instructions (e.g. "\n\nRozhodnutí\n- 1m ...") out of coachControl if separated by blank line
+  const parts = afterAll.split(/\n\s*\n/);
+  const coachControl = (parts[0] || '').trim();
+  const trailing = parts.slice(1).join('\n\n').trim();
+  const promptText = trailing ? `${before}\n\n${trailing}` : before;
+
+  return { promptText, coachControl };
 }
 
 export function makeDecisionKey(name, date) {
@@ -763,11 +788,7 @@ function parseChoiceFromText(text) {
   return null;
 }
 
-function buildDecisionsBoard(room, players, oldest, newest) {
-  const futureEnd = parseIsoDate(newest) || new Date();
-  futureEnd.setDate(futureEnd.getDate() + 14);
-  const futureLimit = formatIsoDate(futureEnd);
-
+function buildDecisionsBoard(room, players, _oldest, newest) {
   const map = new Map();
   const storedAnswers =
     room.decisionAnswers && typeof room.decisionAnswers === 'object' ? room.decisionAnswers : {};
@@ -798,7 +819,7 @@ function buildDecisionsBoard(room, players, oldest, newest) {
     for (const ev of events) {
       if (!isDecisionItem(ev)) continue;
       const d = String(ev.date || ev.start_date_local || '').slice(0, 10);
-      if (!d || d < oldest || d > futureLimit) continue;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
       const key = makeDecisionKey(ev.name, d);
       const entry = ensureDecision(key, {
         date: d,
@@ -822,7 +843,7 @@ function buildDecisionsBoard(room, players, oldest, newest) {
     for (const act of activities) {
       if (!isDecisionItem(act)) continue;
       const d = String(act.date || act.start_date_local || '').slice(0, 10);
-      if (!d || d < oldest || d > futureLimit) continue;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
       const key = makeDecisionKey(act.name, d);
       const entry = ensureDecision(key, {
         date: d,
@@ -873,6 +894,8 @@ function buildDecisionsBoard(room, players, oldest, newest) {
     }
   }
 
+  const todayMs = (parseIsoDate(newest) || new Date()).getTime();
+
   return [...map.values()]
     .map((entry) => {
       const answers = [...entry.answersMap.values()].sort((a, b) =>
@@ -880,11 +903,14 @@ function buildDecisionsBoard(room, players, oldest, newest) {
       );
       const votesA = answers.filter((a) => a.choice === 'A').length;
       const votesB = answers.filter((a) => a.choice === 'B').length;
+      const { promptText, coachControl } = splitDecisionDescription(entry.description);
+      const distMs = Math.abs(((parseIsoDate(entry.date) || new Date()).getTime()) - todayMs);
       return {
         key: entry.key,
         date: entry.date,
         name: entry.name,
-        description: entry.description,
+        description: promptText,
+        coachControl,
         type: entry.type,
         moving_time: entry.moving_time,
         votesA,
@@ -892,7 +918,10 @@ function buildDecisionsBoard(room, players, oldest, newest) {
         totalVotes: answers.length,
         answers,
         playerEvents: entry.playerEvents,
+        _distMs: distMs,
       };
     })
-    .sort((a, b) => String(b.date).localeCompare(String(a.date)) || a.name.localeCompare(b.name, 'cs'));
+    .sort((a, b) => a._distMs - b._distMs || String(b.date).localeCompare(String(a.date)))
+    .slice(0, 12)
+    .map(({ _distMs, ...rest }) => rest);
 }

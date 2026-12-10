@@ -508,6 +508,15 @@ function renderDecisions() {
              </button>`
           : '<p class="field-hint">Zatím bez odpovědí týmu.</p>';
 
+      const coachControlHtml =
+        isRevealed && dec.coachControl
+          ? `<div class="coach-control-box">
+               <strong>Kontrola trenéra:</strong> ${escapeHtml(dec.coachControl)}
+             </div>`
+          : dec.coachControl
+            ? '<p class="field-hint">🔒 Kontrola trenéra se odemkne po odeslání tvé odpovědi.</p>'
+            : '';
+
       return `
         <article class="decision-card ${myAnswer ? 'is-answered' : ''}">
           <div class="decision-head">
@@ -518,6 +527,7 @@ function renderDecisions() {
             ${statusBadge}
           </div>
           ${descHtml}
+          ${coachControlHtml}
           ${formHtml}
           <div class="decision-poll">
             <div class="poll-labels">
@@ -1070,7 +1080,9 @@ els.syncRoomBtn.addEventListener('click', async () => {
     });
     await loadRaceSnapshot({ keepFrame: false });
     if (res.syncedCount > 0) {
-      showToast(`Synchronizováno ${res.syncedCount} účtů z Intervals.icu.`);
+      showToast(
+        `Synchronizováno (${res.syncedCount} účtů): ${res.totalActivities ?? 0} tréninků, ${res.totalEvents ?? 0} plánů, ${res.totalDecisions ?? 0} Rozhodování.`
+      );
     } else {
       showToast('V místnosti zatím nejsou žádní hráči připojení přes API (pouze demo / CSV).');
     }

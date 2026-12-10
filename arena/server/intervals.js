@@ -67,17 +67,22 @@ export function normalizeActivityRecord(raw) {
 const QUEST_CATEGORIES = new Set(['WORKOUT', 'RACE_A', 'RACE_B', 'RACE_C', 'TARGET']);
 const IGNORED_EVENT_CATEGORIES = new Set(['SICK', 'INJURED', 'HOLIDAY', 'SET_EFTP', 'SEASON_START']);
 
-function isDecisionName(name) {
-  const norm = String(name || '')
+function isDecisionEvent(raw) {
+  const normName = String(raw?.name || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
-  return /rozhodov/.test(norm);
+  if (/rozhodov/.test(normName)) return true;
+  const normDesc = String(raw?.description || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return /modelova\s+situace/.test(normDesc);
 }
 
 export function isTrackableCalendarEvent(raw) {
   if (!raw) return false;
-  if (isDecisionName(raw.name)) return true;
+  if (isDecisionEvent(raw)) return true;
   const cat = String(raw.category || '').toUpperCase();
   if (IGNORED_EVENT_CATEGORIES.has(cat)) return false;
   if (QUEST_CATEGORIES.has(cat)) return true;
@@ -181,13 +186,13 @@ export async function markDecisionDoneInIntervals({ athleteId, apiKey, event, ch
 
 /**
  * Fetches athlete profile, recent activities (default 365 days), wellness (CTL/ATL),
- * and planned calendar events (past + 14 days ahead) directly from Intervals.icu.
+ * and planned calendar events (past 365 days + 365 days ahead) directly from Intervals.icu.
  */
 export async function syncAthleteFromIntervals({
   athleteId,
   apiKey,
   lookbackDays = 365,
-  lookaheadDays = 14,
+  lookaheadDays = 365,
 }) {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) {

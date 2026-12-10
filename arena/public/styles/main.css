@@ -1155,6 +1155,20 @@ body {
   white-space: pre-wrap;
 }
 
+.coach-control-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: #d1fae5;
+}
+
+.coach-control-box strong {
+  color: #6ee7b7;
+}
+
 .decision-form {
   display: flex;
   flex-direction: column;
