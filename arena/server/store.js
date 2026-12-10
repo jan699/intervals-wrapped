@@ -392,9 +392,8 @@ export class ArenaStore {
     const player = room.players.find((p) => p.id === playerId);
     if (!player) throw new Error('Hráč nebyl nalezen.');
 
-    const isFollowed = player.source === 'followed';
-    if (!player.isDemo && !isFollowed && (!player.playerToken || player.playerToken !== playerToken)) {
-      throw new Error('Nemáš oprávnění odpovídat za tohoto hráče.');
+    if (!player.isDemo && (!player.playerToken || player.playerToken !== playerToken)) {
+      throw new Error('Zapisovat odpovědi přímo z webu lze jen po přihlášení vlastním Intervals.icu API klíčem.');
     }
 
     const cleanChoice = String(choice || '').trim().toUpperCase();

@@ -204,7 +204,7 @@ test('Rozhodování decision flow: lists situation, records A/B answer, calls In
   }
 });
 
-test('Followed team mode: lists followed athletes, imports checked players via 1 API key, syncs, and posts decision comment', async () => {
+test('Followed team mode: lists followed athletes, imports checked players via 1 API key, syncs answers & bonuses read-only, and blocks web write-back without personal API', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'intervals-arena-followed-'));
   const today = new Date().toISOString().slice(0, 10);
   let postedComment = null;
@@ -228,7 +228,7 @@ test('Followed team mode: lists followed athletes, imports checked players via 1
           date: today,
           type: 'Other',
           name: 'Rozhodování | Obrana',
-          description: '',
+          description: athleteId === 'i200' ? 'Moje volba: B, protože zóna pokryje střed.' : '',
           layer: 'other',
           moving_time: 480,
           distance: 0,
@@ -294,36 +294,38 @@ test('Followed team mode: lists followed athletes, imports checked players via 1
     const created = await createRes.json();
     assert.equal(created.importedCount, 2);
 
-    // 3. Race payload never leaks team API key
+    // 3. Race payload never leaks team API key, shows Tereza's synced Intervals answer & quest bonus
     const raceText = await (await fetch(`${baseUrl}/api/rooms/MU18-1/race?layer=all&period=7d`)).text();
     assert.equal(raceText.includes('captain_api_key_777'), false);
     const race = JSON.parse(raceText);
     assert.equal(race.standings.length, 2);
 
+    const tereza = race.standings.find((p) => p.name.includes('Tereza'));
+    assert.equal(tereza.questStats.completed, 1);
+    assert.ok(tereza.questStats.bonusLoad > 0);
+    const dec = race.decisions[0];
+    assert.equal(dec.votesB, 1);
+    assert.equal(dec.answers.some((a) => a.playerId === tereza.id && a.choice === 'B'), true);
+
     // 4. Sync refreshes both followed players using room team key
     const syncJson = await (await fetch(`${baseUrl}/api/rooms/MU18-1/sync`, { method: 'POST' })).json();
     assert.equal(syncJson.syncedCount, 2);
 
-    // 5. Followed player answers Rozhodování -> posts comment on their existing activity via team key
-    const tereza = race.standings.find((p) => p.name.includes('Tereza'));
-    const dec = race.decisions[0];
+    // 5. Followed player WITHOUT personal API key cannot write to Intervals via web endpoint (403)
     const ansRes = await fetch(`${baseUrl}/api/rooms/MU18-1/decisions/answer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         decisionKey: dec.key,
         playerId: tereza.id,
-        choice: 'B',
-        reason: 'Zóna pokryje střed.',
+        choice: 'A',
+        reason: 'Pokus o zápis bez osobního API.',
         syncToIntervals: true,
         eventMeta: dec.playerEvents[tereza.id],
       }),
     });
-    assert.equal(ansRes.status, 200);
-    const ansJson = await ansRes.json();
-    assert.equal(ansJson.syncedToIntervals, true);
-    assert.equal(postedComment.activityId, 'real-act-i200');
-    assert.ok(postedComment.text.includes('Volba: B'));
+    assert.equal(ansRes.status, 403);
+    assert.equal(postedComment, null);
   } finally {
     server.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

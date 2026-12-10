@@ -723,30 +723,64 @@ function renderDecisions() {
       ? `<p class="decision-desc">${escapeHtml(dec.description)}</p>`
       : '<p class="field-hint">Bez popisu situace v Intervals.icu.</p>';
 
+    const canWriteDirectly =
+      Boolean(activePlayer) &&
+      (Boolean(activePlayer.isDemo) || (activePlayer.source === 'api' && Boolean(activeCtx?.token)));
+
     let formHtml = '';
-    if (!activePlayer) {
-      formHtml = `
-        <div class="decision-login-hint">
-          <p class="field-hint">Pro odeslání odpovědi do svého kalendáře se přihlas přes svůj Intervals.icu API klíč (zařízení si tě pak zapamatuje).</p>
-          <button type="button" class="btn btn-primary btn-sm open-join-inline-btn">Přihlásit se na tomto zařízení</button>
-        </div>
-      `;
+    if (!canWriteDirectly) {
+      const personalDate =
+        (activePlayer && dec.playerEvents?.[activePlayer.id]?.date) || dec.date;
+      if (myAnswer) {
+        formHtml = `
+          <div class="decision-intervals-guide is-completed">
+            <div class="decision-guide-head">
+              <span class="decision-guide-status">✓ Odpověď načtena z Intervals.icu (${escapeHtml(activePlayer.name)} · Volba ${escapeHtml(myAnswer.choice)})</span>
+              <a
+                href="https://intervals.icu"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-ghost btn-sm"
+              >
+                Otevřít Intervals.icu ↗
+              </a>
+            </div>
+            <p class="field-hint">
+              Bonus <strong>+15 TSS</strong> za splněný quest je započítán v Celkovém závodě.
+            </p>
+          </div>
+        `;
+      } else {
+        formHtml = `
+          <div class="decision-intervals-guide">
+            <div class="decision-guide-head">
+              <strong>Jak odpovědět a získat +15 TSS bonus</strong>
+              <a
+                href="https://intervals.icu"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-primary btn-sm"
+              >
+                Vyplnit v Intervals.icu ↗
+              </a>
+            </div>
+            <ol class="decision-guide-steps">
+              <li>Otevři kalendář v <strong>Intervals.icu</strong> a najdi aktivitu <strong>${escapeHtml(dec.name)}</strong> (${formatFullDate(personalDate)}).</li>
+              <li>Klikni na <strong>Mark done</strong> a do poznámky/popisu napiš svou volbu a důvod (např. <code>Moje volba: A, protože…</code>).</li>
+              <li>Vrať se sem a klikni nahoře na <strong>Synchronizovat</strong> – odpověď se zobrazí týmu a přičte se bonus <strong>+15 TSS</strong>.</li>
+            </ol>
+            <div class="decision-guide-foot">
+              <span class="field-hint">Chceš odpovídat přímo tady na stránce?</span>
+              <button type="button" class="btn btn-ghost btn-sm open-join-inline-btn">
+                Přihlásit se přes vlastní API
+              </button>
+            </div>
+          </div>
+        `;
+      }
     } else {
       const selectedChoice = myAnswer?.choice === 'B' ? 'B' : myAnswer?.choice === 'A' ? 'A' : '';
-      const canSyncApi = (activePlayer.source === 'api' || activePlayer.source === 'followed') && !activePlayer.isDemo;
-      const followedPickerHtml = activeCtx?.isFollowedMode
-        ? `<div class="decision-player-picker">
-             <span>Kdo odpovídá (uloží se pro toto zařízení):</span>
-             <select class="decision-player-select" aria-label="Vyber své jméno">
-               ${activeCtx.followedPlayers
-                 .map(
-                   (fp) =>
-                     `<option value="${escapeHtml(fp.id)}" ${fp.id === activePlayer.id ? 'selected' : ''}>${escapeHtml(fp.name)}</option>`
-                 )
-                 .join('')}
-             </select>
-           </div>`
-        : '';
+      const canSyncApi = activePlayer.source === 'api' && !activePlayer.isDemo;
 
       const syncCheckboxHtml = canSyncApi
         ? `<label class="sync-checkbox">
@@ -756,7 +790,6 @@ function renderDecisions() {
         : `<span class="field-hint">Odpovídáš jako <strong>${escapeHtml(activePlayer.name)}</strong>${activePlayer.isDemo ? ' (Demo)' : ''}</span>`;
 
       formHtml = `
-        ${followedPickerHtml}
         <form class="decision-form" data-decision-key="${escapeHtml(dec.key)}">
           <input type="hidden" name="choice" value="${escapeHtml(selectedChoice)}" />
           <div class="choice-row">
