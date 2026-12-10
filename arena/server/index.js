@@ -478,9 +478,12 @@ export function createArenaServer({
           if (!player) {
             return sendJson(res, 404, { error: 'Hráč nebyl v místnosti nalezen.' });
           }
-          const isFollowed = player.source === 'followed';
-          if (!player.isDemo && !isFollowed && (!player.playerToken || player.playerToken !== token)) {
-            return sendJson(res, 403, { error: 'Nemáš oprávnění odpovídat za tohoto hráče.' });
+          const isPersonalApi = player.source === 'api' && Boolean(player.playerToken && player.playerToken === token);
+          if (!player.isDemo && !isPersonalApi) {
+            return sendJson(res, 403, {
+              error:
+                'Zapisovat odpovědi do Intervals.icu lze jen po přihlášení vlastním API klíčem. Vyplň odpověď přímo v Intervals.icu (Mark done) a klikni na Synchronizovat.',
+            });
           }
 
           let syncedToIntervals = false;
@@ -488,49 +491,22 @@ export function createArenaServer({
           let createdActivityId = null;
 
           const personalKey =
-            player.source === 'api' && player.encryptedApiKey ? store.getPlayerApiKey(player) : null;
-          const roomTeamKey = store.getRoomTeamApiKey(room);
-          const keyToUse = personalKey || (isFollowed ? roomTeamKey : null);
+            isPersonalApi && player.encryptedApiKey ? store.getPlayerApiKey(player) : null;
 
-          if (body.syncToIntervals !== false && keyToUse) {
+          if (body.syncToIntervals !== false && personalKey) {
             try {
               const eventMeta = body.eventMeta || { name: 'Rozhodování' };
-              // For followed players who already have a completed Intervals activity, post a comment on it
-              const existingRealAct = (player.activities || []).find(
-                (a) =>
-                  a &&
-                  a.id &&
-                  !String(a.id).startsWith('dec-') &&
-                  a.name === eventMeta.name &&
-                  (!eventMeta.date || a.date === eventMeta.date)
-              );
-
-              if (isFollowed && !personalKey && existingRealAct) {
-                const msgText = `[Intervals Arena · ${player.name}] Volba: ${body.choice}\nZdůvodnění: ${body.reason}`;
-                await postMessageFn({
-                  apiKey: keyToUse,
-                  activityId: existingRealAct.id,
-                  text: msgText,
-                });
-                syncedToIntervals = true;
-                createdActivityId = existingRealAct.id;
-              } else {
-                const resMark = await markDecisionFn({
-                  athleteId: player.athleteId || '0',
-                  apiKey: keyToUse,
-                  event: eventMeta,
-                  choice: body.choice,
-                  reason: body.reason,
-                });
-                syncedToIntervals = true;
-                createdActivityId = resMark?.activityId || null;
-              }
+              const resMark = await markDecisionFn({
+                athleteId: player.athleteId || '0',
+                apiKey: personalKey,
+                event: eventMeta,
+                choice: body.choice,
+                reason: body.reason,
+              });
+              syncedToIntervals = true;
+              createdActivityId = resMark?.activityId || null;
             } catch (err) {
-              const rawMsg = err instanceof Error ? err.message : 'Zápis do Intervals.icu se nezdařil.';
-              intervalsSyncError =
-                isFollowed && /403/.test(rawMsg)
-                  ? 'Follow API klíč má práva jen pro čtení – odpověď je uložena v Aréně.'
-                  : rawMsg;
+              intervalsSyncError = err instanceof Error ? err.message : 'Zápis do Intervals.icu se nezdařil.';
             }
           }
 
