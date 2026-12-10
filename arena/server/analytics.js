@@ -761,8 +761,38 @@ export function isDecisionItem(item) {
   return /modelova\s+situace/.test(normalizeText(item.description || ''));
 }
 
-export function splitDecisionDescription(rawDescription) {
+export function stripPlayerAnswerFromPrompt(rawDescription) {
   const full = String(rawDescription || '').trim();
+  if (!full) return '';
+
+  const promptStartPatterns = [
+    /(?:^|\n)\s*(Samostatn[ěe],\s*bez)/i,
+    /(?:^|\n)\s*(Modelov[áa]\s+situace\s*:)/i,
+    /(?:^|\n)\s*(Rozhodov[áa]n[íi]\s*\n\s*[-•])/i,
+    /(?:^|\n)\s*(Rozhodnut[íi]\s*\n\s*[-•])/i,
+  ];
+
+  for (const rx of promptStartPatterns) {
+    const m = rx.exec(full);
+    if (m && m.index > 0) {
+      const prefix = full.slice(0, m.index).trim();
+      if (
+        /^(?:moje\s+volba|volba\s*[:=-]?\s*[ab]\b|odpov[ěe][ďd]|mo[žz]nost\s*[ab]\b|varianta\s*[ab]\b|\[intervals\s+arena)/i.test(
+          prefix
+        ) ||
+        /(?:^|\n)\s*(?:moje\s+volba|pokyn\s+spoluhr[áa][čc]i|zd[ůu]vodn[ěe]n[íi])\s*[:=-]/i.test(prefix)
+      ) {
+        const matchStart = m.index + m[0].indexOf(m[1]);
+        return full.slice(matchStart).trim();
+      }
+    }
+  }
+
+  return full;
+}
+
+export function splitDecisionDescription(rawDescription) {
+  const full = stripPlayerAnswerFromPrompt(rawDescription);
   if (!full) return { promptText: '', coachControl: '' };
 
   // Split out coach's official answer key ("Kontrola až po vlastní odpovědi: ...")
@@ -858,6 +888,7 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
     const dateMs = (parseIsoDate(dateStr) || new Date()).getTime();
     const bucket = entriesBySlug.get(slug) || [];
 
+    const cleanMetaDesc = stripPlayerAnswerFromPrompt(meta.description || '');
     let entry = bucket.find((e) => Math.abs(e.anchorMs - dateMs) <= CLUSTER_WINDOW_MS) || null;
     if (!entry) {
       const key = bucket.length === 0 ? `dec:${slug}` : `dec:${slug}:${bucket.length + 1}`;
@@ -868,7 +899,7 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
         dateVotes: new Map(),
         date: dateStr,
         name,
-        description: meta.description || '',
+        description: cleanMetaDesc,
         type: meta.type || 'Other',
         moving_time: meta.moving_time || 480,
         answersMap: new Map(),
@@ -881,9 +912,9 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
 
     entry.dateVotes.set(dateStr, (entry.dateVotes.get(dateStr) || 0) + 1);
 
-    // Prefer the longest non-empty prompt description from planned events
-    if (meta.description && meta.description.length > entry.description.length && meta.isEvent) {
-      entry.description = meta.description;
+    // Prefer the longest clean (non-answer-prefixed) prompt description from planned events
+    if (cleanMetaDesc && cleanMetaDesc.length > entry.description.length && meta.isEvent) {
+      entry.description = cleanMetaDesc;
     }
     return entry;
   };

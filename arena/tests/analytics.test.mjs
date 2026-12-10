@@ -318,6 +318,63 @@ test('teammates moving the same Rozhodování to different days merge into ONE c
   assert.equal(snap.decisions[0].playerEvents.p3.date, '2026-12-13');
 });
 
+test('prepended player answer in Intervals.icu event description is stripped from question prompt', () => {
+  const answeredEventDesc = [
+    'Moje volba: B, protože 2 na dorážku jsou navíc a je možné, že míč získá protihráč a nikdo by nezastavil Miguela v breaku.',
+    'Změna: Můžu, ale nechci jet dovnitř. Pokusím se nastavit na přihrávku ven.',
+    'Pokyn spoluhráči: B: Mám záda.; změna: X, Přihraj ven.',
+    '',
+    '',
+    'Samostatně, bez videa. Smysl: rychle rozpoznat hrozbu a domluvit další akci.',
+    '',
+    'Modelová situace: Spoluhráč střílí. Jiný hráč už jede na dorážku.',
+    'Volba: A: jedeš také na dorážku. B: chráníš střed a cestu k vlastní brance.',
+    'Kontrola až po vlastní odpovědi: B je správně.',
+  ].join('\n');
+
+  const room = {
+    code: 'POLO-CLEAN',
+    name: 'Kanoepolo',
+    players: [
+      {
+        id: 'p1',
+        name: 'Suk',
+        capNumber: '7',
+        color: '#0EA5E9',
+        activities: [],
+        wellness: [],
+        events: [
+          {
+            id: 'ev1',
+            date: '2026-12-10',
+            category: 'WORKOUT',
+            type: 'Other',
+            name: 'Rozhodování | Zakončení a zajištění',
+            description: answeredEventDesc,
+            moving_time: 720,
+          },
+        ],
+      },
+    ],
+  };
+
+  const snap = buildRaceSnapshot(room, {
+    layer: 'all',
+    metric: 'load',
+    period: '30d',
+    referenceDate: '2026-12-10T12:00:00Z',
+  });
+
+  assert.equal(snap.decisions.length, 1);
+  const dec = snap.decisions[0];
+  assert.equal(dec.description.includes('Moje volba: B'), false);
+  assert.equal(dec.description.includes('Miguela v breaku'), false);
+  assert.equal(dec.description.startsWith('Samostatně, bez videa.'), true);
+  assert.equal(dec.description.includes('Modelová situace: Spoluhráč střílí.'), true);
+  assert.equal(dec.coachControl, 'B je správně.');
+});
+
+
 
 
 
