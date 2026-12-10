@@ -778,11 +778,46 @@ export function makeDecisionKey(name, date) {
   return `${String(date || '').slice(0, 10)}:${slug}`;
 }
 
+export function cleanIntervalsDecisionAnswer(rawDesc, promptDesc = '') {
+  let text = String(rawDesc || '').trim();
+  if (!text) return '';
+
+  // Remove repeated coach prompt appended by Intervals.icu "Mark done"
+  const cutPatterns = [
+    /\n{1,}\s*Samostatn[ěe],\s*bez/i,
+    /\n{1,}\s*Modelov[áa]\s+situace\s*:/i,
+    /\n{1,}\s*Rozhodov[áa]n[íi]\s*\n\s*[-•]/i,
+    /\n{1,}\s*Rozhodnut[íi]\s*\n\s*[-•]/i,
+    /\n{1,}\s*Odesl[áa]no\s+p[řr]es\s+Intervals\s+Arena/i,
+  ];
+
+  for (const rx of cutPatterns) {
+    const m = rx.exec(text);
+    if (m && m.index > 0) {
+      text = text.slice(0, m.index).trim();
+    }
+  }
+
+  // Also strip if the exact first line of the coach prompt appears verbatim later in the text
+  const firstPromptLine = String(promptDesc || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l.length >= 20);
+  if (firstPromptLine) {
+    const idx = text.indexOf(firstPromptLine);
+    if (idx > 0) {
+      text = text.slice(0, idx).trim();
+    }
+  }
+
+  return text;
+}
+
 function parseChoiceFromText(text) {
   const clean = String(text || '').trim();
   if (!clean) return null;
-  if (/(?:volba|moznost|možnost|varianta|odpoved|odpověď)\s*[:=-]?\s*a\b/i.test(clean)) return 'A';
-  if (/(?:volba|moznost|možnost|varianta|odpoved|odpověď)\s*[:=-]?\s*b\b/i.test(clean)) return 'B';
+  if (/(?:moje\s+)?(?:volba|moznost|možnost|varianta|odpoved|odpověď)\s*[:=-]?\s*a\b/i.test(clean)) return 'A';
+  if (/(?:moje\s+)?(?:volba|moznost|možnost|varianta|odpoved|odpověď)\s*[:=-]?\s*b\b/i.test(clean)) return 'B';
   if (/^\s*a[\s),.:-]/i.test(clean) || /^\s*a$/i.test(clean)) return 'A';
   if (/^\s*b[\s),.:-]/i.test(clean) || /^\s*b$/i.test(clean)) return 'B';
   return null;
@@ -854,15 +889,15 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
         isEvent: false,
       });
       if (!entry.answersMap.has(p.id)) {
-        const desc = String(act.description || '').trim();
-        const choice = parseChoiceFromText(desc);
+        const cleaned = cleanIntervalsDecisionAnswer(act.description, entry.description);
+        const choice = parseChoiceFromText(cleaned);
         entry.answersMap.set(p.id, {
           playerId: p.id,
           playerName: p.name,
           capNumber: p.capNumber || '1',
           color: p.color || '#0EA5E9',
           choice: choice || '✓',
-          reason: desc || 'Splněno v Intervals.icu',
+          reason: cleaned || 'Splněno v Intervals.icu',
           answeredAt: `${d}T12:00:00Z`,
           syncedToIntervals: true,
           source: 'intervals',

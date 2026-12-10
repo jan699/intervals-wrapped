@@ -1461,6 +1461,45 @@ body {
   white-space: pre-wrap;
 }
 
+.answer-collapsible-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.answer-collapsible-summary::-webkit-details-marker {
+  display: none;
+}
+
+.answer-collapsible[open] > .answer-collapsible-summary {
+  display: none;
+}
+
+.answer-expand-hint {
+  color: #38bdf8;
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.decision-login-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(14, 165, 233, 0.08);
+  border: 1px solid rgba(14, 165, 233, 0.25);
+}
+
 /* Team Plan & Training Quests */
 .quests-grid {
   display: grid;

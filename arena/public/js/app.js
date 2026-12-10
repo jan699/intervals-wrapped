@@ -455,15 +455,19 @@ function renderDecisions() {
 
     let formHtml = '';
     if (!activePlayer) {
-      formHtml =
-        '<p class="field-hint">Pro odeslání odpovědi se nejdřív připoj přes tlačítko <strong>+ Připojit se přes API</strong> nahoře.</p>';
+      formHtml = `
+        <div class="decision-login-hint">
+          <p class="field-hint">Pro odeslání odpovědi do svého kalendáře se přihlas přes svůj Intervals.icu API klíč (zařízení si tě pak zapamatuje).</p>
+          <button type="button" class="btn btn-primary btn-sm open-join-inline-btn">Přihlásit se na tomto zařízení</button>
+        </div>
+      `;
     } else {
       const selectedChoice = myAnswer?.choice === 'B' ? 'B' : myAnswer?.choice === 'A' ? 'A' : '';
       const canSyncApi = activePlayer.source === 'api' && !activePlayer.isDemo;
       const syncCheckboxHtml = canSyncApi
         ? `<label class="sync-checkbox">
              <input type="checkbox" name="syncToIntervals" checked />
-             <span>Zapsat i jako Mark done do Intervals.icu</span>
+             <span>Zapsat do mého Intervals.icu (<strong>${escapeHtml(activePlayer.name)}</strong> · uloženo v zařízení)</span>
            </label>`
         : `<span class="field-hint">Odpovídáš jako <strong>${escapeHtml(activePlayer.name)}</strong>${activePlayer.isDemo ? ' (Demo)' : ''}</span>`;
 
@@ -502,13 +506,26 @@ function renderDecisions() {
               .map((a) => {
                 const pillCls = a.choice === 'A' ? 'choice-A' : a.choice === 'B' ? 'choice-B' : 'choice-other';
                 const syncTag = a.syncedToIntervals ? ' · Intervals ✓' : '';
+                const reasonStr = String(a.reason || '');
+                const isLong = reasonStr.length > 130 || reasonStr.split('\n').length > 2;
+                const previewLine = reasonStr.split('\n')[0].slice(0, 110);
+                const reasonHtml = isLong
+                  ? `<details class="answer-collapsible">
+                       <summary class="answer-collapsible-summary">
+                         <span>${escapeHtml(previewLine)}${reasonStr.length > 110 ? '…' : ''}</span>
+                         <span class="answer-expand-hint">Rozbalit ▾</span>
+                       </summary>
+                       <div class="decision-answer-reason">${escapeHtml(reasonStr)}</div>
+                     </details>`
+                  : `<div class="decision-answer-reason">${escapeHtml(reasonStr)}</div>`;
+
                 return `
                   <li class="decision-answer-item">
                     <div class="decision-answer-head">
                       <span><strong>${escapeHtml(a.playerName)}</strong><span class="field-hint">${syncTag}</span></span>
                       <span class="choice-pill ${pillCls}">Volba ${escapeHtml(a.choice)}</span>
                     </div>
-                    <div class="decision-answer-reason">${escapeHtml(a.reason)}</div>
+                    ${reasonHtml}
                   </li>
                 `;
               })
@@ -680,6 +697,11 @@ function renderDecisions() {
       state.revealedDecisions.add(btn.dataset.decisionKey);
       renderDecisions();
     });
+  });
+
+  // Bind inline device login buttons
+  els.decisionsList.querySelectorAll('.open-join-inline-btn').forEach((btn) => {
+    btn.addEventListener('click', openJoinModal);
   });
 }
 

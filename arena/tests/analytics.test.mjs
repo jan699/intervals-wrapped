@@ -196,5 +196,68 @@ test('Rozhodování situations beyond 14 days are included and Kontrola až po v
   assert.equal(snap.decisions[0].description.includes('Modelová situace:'), true);
 });
 
+test('Intervals.icu Mark done answer strips repeated coach prompt and parses Moje volba: B', () => {
+  const fullActivityDesc = `Moje volba: B, protože 2 na dorážku jsou navíc a je možné, že míč získá protihráč a nikdo by nezastavil Miguela v breaku.
+Změna: Můžu, ale nechci jet dovnitř. Pokusím se nastavit na přihrávku ven, abychom mohli rozjet nový útok. Máme celých 30 a na shotclocku.
+Pokyn spoluhráči: B: Mám záda.; změna: X, Přihraj ven.
+
+
+Samostatně, bez videa. Smysl: rychle rozpoznat hrozbu a domluvit další akci.
+
+Modelová situace: Spoluhráč střílí. Jiný hráč už jede na dorážku.
+Volba: A: jedeš také na dorážku. B: chráníš střed.`;
+
+  const room = {
+    code: 'CZE-2',
+    name: 'CZE MU18',
+    createdAt: '2026-01-01T00:00:00Z',
+    players: [
+      {
+        id: 'p1',
+        name: 'Suk',
+        capNumber: '7',
+        color: '#0EA5E9',
+        activities: [
+          {
+            id: 'act-dec-1',
+            date: '2026-12-10',
+            type: 'Other',
+            name: 'Rozhodování | Zakončení a zajištění',
+            description: fullActivityDesc,
+            moving_time: 480,
+          },
+        ],
+        wellness: [],
+        events: [
+          {
+            id: '999',
+            date: '2026-12-10',
+            category: 'WORKOUT',
+            type: 'Other',
+            name: 'Rozhodování | Zakončení a zajištění',
+            description: 'Samostatně, bez videa. Smysl: rychle rozpoznat hrozbu.\n\nModelová situace: Spoluhráč střílí.',
+            moving_time: 480,
+          },
+        ],
+      },
+    ],
+  };
+
+  const snap = buildRaceSnapshot(room, {
+    layer: 'all',
+    metric: 'load',
+    period: '30d',
+    referenceDate: '2026-12-10',
+  });
+
+  assert.equal(snap.decisions.length, 1);
+  assert.equal(snap.decisions[0].votesB, 1);
+  assert.equal(snap.decisions[0].answers[0].choice, 'B');
+  assert.equal(snap.decisions[0].answers[0].reason.includes('Miguela v breaku'), true);
+  assert.equal(snap.decisions[0].answers[0].reason.includes('Samostatně, bez videa'), false);
+  assert.equal(snap.decisions[0].answers[0].reason.includes('Modelová situace:'), false);
+});
+
+
 
 
