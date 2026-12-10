@@ -27,9 +27,12 @@ const LAYER_ACCENTS = {
   all: '#10B981',
 };
 
+const AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
+
 const state = {
   roomCode: getInitialRoomCode(),
-  layer: 'water',
+  activeTab: 'race',
+  layer: 'all',
   metric: 'load',
   period: '30d',
   planLayer: 'all',
@@ -43,6 +46,8 @@ const state = {
   joinMode: 'api',
   joinColor: COLOR_OPTIONS[0],
   revealedDecisions: new Set(),
+  autoSyncAttemptedAt: new Map(),
+  isAutoSyncing: false,
 };
 
 function getInitialRoomCode() {
@@ -128,14 +133,24 @@ const els = {
   roomTitle: document.getElementById('roomTitle'),
   roomCodeDisplay: document.getElementById('roomCodeDisplay'),
   roomSwitchBtn: document.getElementById('roomSwitchBtn'),
+  headerMenuWrap: document.getElementById('headerMenuWrap'),
+  headerMenuBtn: document.getElementById('headerMenuBtn'),
+  headerMenuLabel: document.getElementById('headerMenuLabel'),
+  headerMenuDropdown: document.getElementById('headerMenuDropdown'),
   deviceIdentityBtn: document.getElementById('deviceIdentityBtn'),
   deviceIdentityLabel: document.getElementById('deviceIdentityLabel'),
   adminManageBtn: document.getElementById('adminManageBtn'),
   copyInviteBtn: document.getElementById('copyInviteBtn'),
   syncRoomBtn: document.getElementById('syncRoomBtn'),
   syncDot: document.getElementById('syncDot'),
+  lastSyncedLabel: document.getElementById('lastSyncedLabel'),
   openJoinBtn: document.getElementById('openJoinBtn'),
   emptyJoinBtn: document.getElementById('emptyJoinBtn'),
+  mainNavTabs: document.querySelectorAll('.main-nav-tab'),
+  navDecisionsBadge: document.getElementById('navDecisionsBadge'),
+  viewRace: document.getElementById('view-race'),
+  viewDecisions: document.getElementById('view-decisions'),
+  viewPlan: document.getElementById('view-plan'),
   layerTabs: document.querySelectorAll('.layer-tab'),
   periodBtns: document.querySelectorAll('#periodGroup .seg-btn'),
   metricSelect: document.getElementById('metricSelect'),
@@ -301,6 +316,7 @@ async function loadRaceSnapshot({ keepFrame = false } = {}) {
     renderQuestsBoard();
     renderCurrentFrame();
     maybePromptDeviceIdentity();
+    maybeAutoSyncRoom();
   } catch (err) {
     if (state.roomCode !== 'DEMO-POLO') {
       showToast(`${err.message} Přepínám na DEMO-POLO.`);
@@ -308,6 +324,38 @@ async function loadRaceSnapshot({ keepFrame = false } = {}) {
       return loadRaceSnapshot();
     }
     showToast(err.message);
+  }
+}
+
+async function maybeAutoSyncRoom() {
+  const snap = state.snapshot;
+  if (!snap || snap.room.isDemo || !snap.room.hasSyncablePlayers) return;
+  if (state.isAutoSyncing) return;
+
+  const code = snap.room.code;
+  const now = Date.now();
+  const lastAttempt = state.autoSyncAttemptedAt.get(code) || 0;
+  if (now - lastAttempt < AUTO_SYNC_INTERVAL_MS) return;
+
+  const lastSyncedMs = snap.room.lastSyncedAt ? Date.parse(snap.room.lastSyncedAt) : 0;
+  if (lastSyncedMs && now - lastSyncedMs < AUTO_SYNC_INTERVAL_MS) return;
+
+  state.autoSyncAttemptedAt.set(code, now);
+  state.isAutoSyncing = true;
+  if (els.syncDot) els.syncDot.classList.add('is-syncing');
+  if (els.lastSyncedLabel) els.lastSyncedLabel.textContent = 'Aktualizuji…';
+
+  try {
+    const res = await apiFetch(`/api/rooms/${encodeURIComponent(code)}/sync`, { method: 'POST' });
+    if (res.syncedCount > 0 && state.roomCode === code) {
+      await loadRaceSnapshot({ keepFrame: true });
+    }
+  } catch {
+    // Silent background sync – don't disturb user with error toast
+  } finally {
+    state.isAutoSyncing = false;
+    if (els.syncDot) els.syncDot.classList.remove('is-syncing');
+    if (state.snapshot) renderHeaderAndTotals();
   }
 }
 
@@ -439,21 +487,61 @@ function renderHeaderAndTotals() {
     count === 1 ? '1 hráč' : count >= 2 && count <= 4 ? `${count} hráči` : `${count} hráčů`;
   els.canvasEmpty.hidden = count > 0;
 
-  // Device identity pill
+  // Last synced indicator on Sync button
+  if (els.lastSyncedLabel) {
+    if (state.isAutoSyncing) {
+      els.lastSyncedLabel.textContent = 'Aktualizuji…';
+    } else if (snap.room.isDemo) {
+      els.lastSyncedLabel.textContent = 'Ukázková data';
+    } else if (snap.room.lastSyncedAt) {
+      els.lastSyncedLabel.textContent = formatRelativeSync(snap.room.lastSyncedAt);
+    } else {
+      els.lastSyncedLabel.textContent = 'Načíst data';
+    }
+  }
+
+  // Device identity & Admin items inside header dropdown menu
+  const me = getResolvedDevicePlayer();
+  const isAdmin = !snap.room.isDemo && Boolean(getRoomAdminToken(snap.room.code));
+
   if (els.deviceIdentityBtn && els.deviceIdentityLabel) {
     const showIdentity = !snap.room.isDemo && count > 0;
     els.deviceIdentityBtn.hidden = !showIdentity;
     if (showIdentity) {
-      const me = getResolvedDevicePlayer();
-      els.deviceIdentityLabel.textContent = me ? me.name : 'Kdo jsi?';
-      els.deviceIdentityBtn.classList.toggle('is-identified', Boolean(me));
+      els.deviceIdentityLabel.textContent = me ? `Hráč: ${me.name}` : 'Kdo jsi?';
     }
   }
 
-  // Admin button (visible to room admin on non-demo rooms)
   if (els.adminManageBtn) {
-    const isAdmin = !snap.room.isDemo && Boolean(getRoomAdminToken(snap.room.code));
     els.adminManageBtn.hidden = !isAdmin;
+  }
+
+  if (els.headerMenuLabel && els.headerMenuBtn) {
+    if (isAdmin && me) {
+      els.headerMenuLabel.textContent = `👑 ${me.name}`;
+    } else if (isAdmin) {
+      els.headerMenuLabel.textContent = '👑 Správce';
+    } else if (me) {
+      els.headerMenuLabel.textContent = `👤 ${me.name}`;
+    } else {
+      els.headerMenuLabel.textContent = '☰ Menu';
+    }
+    els.headerMenuBtn.classList.toggle('is-admin-active', isAdmin);
+    els.headerMenuBtn.classList.toggle('is-identified', Boolean(me) && !isAdmin);
+  }
+
+  // Update badge on Rozhodování tab (unanswered current-week situations)
+  if (els.navDecisionsBadge) {
+    const decisions = snap.decisions || [];
+    const currentWeek = decisions.filter((d) => (d.weekOffset ?? 0) === 0);
+    const activeCtx = getActivePlayerForDecisions();
+    const activePlayer = activeCtx?.player || null;
+    const unansweredCount = activePlayer
+      ? currentWeek.filter((d) => !d.answers.some((a) => a.playerId === activePlayer.id)).length
+      : currentWeek.length;
+
+    els.navDecisionsBadge.hidden = unansweredCount <= 0;
+    els.navDecisionsBadge.textContent = String(unansweredCount);
   }
 }
 
@@ -719,8 +807,46 @@ function renderDecisions() {
       ? `<span class="quest-reward-pill is-done">✓ Odpovězeno (${escapeHtml(myAnswer.choice)})</span>`
       : '<span class="quest-reward-pill">Quest +15 TSS</span>';
 
+    const formatDecisionPromptHtml = (rawText) => {
+      const lines = String(rawText || '')
+        .split(/\r?\n/)
+        .map((l) => l.trimEnd());
+      const blocks = [];
+      let current = [];
+
+      const flush = () => {
+        if (current.length > 0) {
+          blocks.push(current.join('\n').trim());
+          current = [];
+        }
+      };
+
+      for (const line of lines) {
+        if (!line.trim()) {
+          flush();
+        } else if (/^(Modelov[áa]\s+situace|Volba|Zm[ěe]na|Rozhodov[áa]n[íi]|Rozhodnut[íi])\s*(:|$)/i.test(line.trim())) {
+          flush();
+          current.push(line.trim());
+        } else {
+          current.push(line);
+        }
+      }
+      flush();
+
+      return blocks
+        .map((blk) => {
+          const escaped = escapeHtml(blk).replace(
+            /^(Modelov[áa]\s+situace|Volba|Zm[ěe]na|Samostatn[ěe][^.:]*|Rozhodov[áa]n[íi]|Rozhodnut[íi])(:?)/i,
+            '<strong class="decision-prompt-label">$1$2</strong>'
+          );
+          const isMeta = /^(Rozhodov[áa]n[íi]|Rozhodnut[íi]|Dostane[šs]-li|Samostatn[ěe])/i.test(blk);
+          return `<p class="decision-desc-block ${isMeta ? 'is-meta' : ''}">${escaped}</p>`;
+        })
+        .join('');
+    };
+
     const descHtml = dec.description
-      ? `<p class="decision-desc">${escapeHtml(dec.description)}</p>`
+      ? `<div class="decision-desc-structured">${formatDecisionPromptHtml(dec.description)}</div>`
       : '<p class="field-hint">Bez popisu situace v Intervals.icu.</p>';
 
     const canWriteDirectly =
@@ -735,26 +861,23 @@ function renderDecisions() {
         formHtml = `
           <div class="decision-intervals-guide is-completed">
             <div class="decision-guide-head">
-              <span class="decision-guide-status">✓ Odpověď načtena z Intervals.icu (${escapeHtml(activePlayer.name)} · Volba ${escapeHtml(myAnswer.choice)})</span>
+              <span class="decision-guide-status">✓ Odpověď z Intervals.icu (${escapeHtml(activePlayer.name)} · Volba ${escapeHtml(myAnswer.choice)}) · +15 TSS</span>
               <a
                 href="https://intervals.icu"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="btn btn-ghost btn-sm"
               >
-                Otevřít Intervals.icu ↗
+                Intervals.icu ↗
               </a>
             </div>
-            <p class="field-hint">
-              Bonus <strong>+15 TSS</strong> za splněný quest je započítán v Celkovém závodě.
-            </p>
           </div>
         `;
       } else {
         formHtml = `
           <div class="decision-intervals-guide">
             <div class="decision-guide-head">
-              <strong>Jak odpovědět a získat +15 TSS bonus</strong>
+              <span class="field-hint">Vyplň v Intervals.icu (${formatFullDate(personalDate)}) pro bonus <strong>+15 TSS</strong></span>
               <a
                 href="https://intervals.icu"
                 target="_blank"
@@ -764,17 +887,20 @@ function renderDecisions() {
                 Vyplnit v Intervals.icu ↗
               </a>
             </div>
-            <ol class="decision-guide-steps">
-              <li>Otevři kalendář v <strong>Intervals.icu</strong> a najdi aktivitu <strong>${escapeHtml(dec.name)}</strong> (${formatFullDate(personalDate)}).</li>
-              <li>Klikni na <strong>Mark done</strong> a do poznámky/popisu napiš svou volbu a důvod (např. <code>Moje volba: A, protože…</code>).</li>
-              <li>Vrať se sem a klikni nahoře na <strong>Synchronizovat</strong> – odpověď se zobrazí týmu a přičte se bonus <strong>+15 TSS</strong>.</li>
-            </ol>
-            <div class="decision-guide-foot">
-              <span class="field-hint">Chceš odpovídat přímo tady na stránce?</span>
-              <button type="button" class="btn btn-ghost btn-sm open-join-inline-btn">
-                Přihlásit se přes vlastní API
-              </button>
-            </div>
+            <details class="decision-mini-guide">
+              <summary>Jak na to?</summary>
+              <ol class="decision-guide-steps">
+                <li>Otevři aktivitu <strong>${escapeHtml(dec.name)}</strong> ve svém kalendáři v Intervals.icu.</li>
+                <li>Klikni na <strong>Mark done</strong> a do poznámky napiš svou volbu a důvod (např. <code>Moje volba: A, protože…</code>).</li>
+                <li>Vrať se sem – po synchronizaci se odpověď zobrazí týmu a přičte se bonus <strong>+15 TSS</strong>.</li>
+              </ol>
+              <div class="decision-guide-foot">
+                <span class="field-hint">Chceš odpovídat přímo tady?</span>
+                <button type="button" class="btn btn-ghost btn-sm open-join-inline-btn">
+                  Připojit vlastní API
+                </button>
+              </div>
+            </details>
           </div>
         `;
       }
@@ -1069,32 +1195,106 @@ function renderTeamPlan() {
   const layerNames = { water: 'Voda', cycling: 'Kolo', strength: 'Síla', other: 'Ostatní' };
   const layerColors = { water: '#0EA5E9', cycling: '#FF5A36', strength: '#F59E0B', other: '#94A3B8' };
 
+  const normalizePlanKey = (name, layer) =>
+    `${layer}:${String(name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()}`;
+
   els.teamPlanList.innerHTML = [...byDay.entries()]
     .map(([date, items]) => {
       const heading = formatPlanDayHeading(date, todayIso);
       const isToday = date === todayIso;
-      const rowsHtml = items
-        .map((ev) => {
-          const rowClass = ev.completed ? 'is-done' : ev.isRace ? 'is-race' : '';
-          const pillClass = ev.completed ? 'is-done' : ev.isRace ? 'is-race' : '';
-          const pillText = ev.completed
-            ? `✓ Splněno +${ev.rewardLoad} TSS`
-            : ev.isRace
-              ? `ZÁVOD +${ev.rewardLoad} TSS`
-              : `Quest +${ev.rewardLoad} TSS`;
-          const timeText = ev.hours > 0 ? `${ev.hours} h` : 'Plán';
-          const loadText = ev.plannedLoad > 0 ? ` · ~${ev.plannedLoad} TSS` : '';
+
+      // Group identical workouts on the same day into one card
+      const groupedMap = new Map();
+      for (const ev of items) {
+        const gKey = normalizePlanKey(ev.name, ev.layer);
+        if (!groupedMap.has(gKey)) {
+          groupedMap.set(gKey, {
+            name: ev.name,
+            layer: ev.layer,
+            hours: ev.hours,
+            plannedLoad: ev.plannedLoad,
+            rewardLoad: ev.rewardLoad,
+            isRace: ev.isRace,
+            members: [],
+          });
+        }
+        const grp = groupedMap.get(gKey);
+        if (ev.hours > grp.hours) grp.hours = ev.hours;
+        if (ev.plannedLoad > grp.plannedLoad) grp.plannedLoad = ev.plannedLoad;
+        if (ev.rewardLoad > grp.rewardLoad) grp.rewardLoad = ev.rewardLoad;
+        if (ev.isRace) grp.isRace = true;
+        if (!grp.members.some((m) => m.playerId === ev.playerId)) {
+          grp.members.push({
+            playerId: ev.playerId,
+            playerName: ev.playerName,
+            capNumber: ev.capNumber,
+            color: ev.color,
+            completed: Boolean(ev.completed),
+          });
+        }
+      }
+
+      const rowsHtml = [...groupedMap.values()]
+        .map((grp) => {
+          const totalCount = grp.members.length;
+          const doneCount = grp.members.filter((m) => m.completed).length;
+          const allDone = doneCount === totalCount;
+          const rowClass = allDone ? 'is-done' : grp.isRace ? 'is-race' : '';
+          const pillClass = allDone ? 'is-done' : grp.isRace ? 'is-race' : '';
+
+          const pillText = allDone
+            ? `✓ Splněno +${grp.rewardLoad} TSS`
+            : doneCount > 0
+              ? `✓ ${doneCount}/${totalCount} · +${grp.rewardLoad} TSS`
+              : grp.isRace
+                ? `ZÁVOD +${grp.rewardLoad} TSS`
+                : `Quest +${grp.rewardLoad} TSS`;
+
+          const timeText = grp.hours > 0 ? `${grp.hours} h` : 'Plán';
+          const loadText = grp.plannedLoad > 0 ? ` · ~${grp.plannedLoad} TSS` : '';
+          const singleMember = totalCount === 1 ? grp.members[0] : null;
+
+          const membersChipsHtml =
+            totalCount > 1
+              ? `<div class="plan-members-chips">
+                   ${grp.members
+                     .map(
+                       (m) => `
+                       <button
+                         type="button"
+                         class="plan-member-chip ${m.completed ? 'is-done' : ''}"
+                         data-player-id="${escapeHtml(m.playerId)}"
+                         title="${escapeHtml(m.playerName)}${m.completed ? ' (splněno)' : ''}"
+                       >
+                         <span class="plan-member-dot" style="background: ${escapeHtml(m.color)}"></span>
+                         <span>${escapeHtml(m.playerName)}${m.completed ? ' ✓' : ''}</span>
+                       </button>
+                     `
+                     )
+                     .join('')}
+                 </div>`
+              : '';
 
           return `
-            <div class="plan-event-row ${rowClass}" data-player-id="${escapeHtml(ev.playerId)}">
-              <span class="plan-cap-sm" style="background: ${escapeHtml(ev.color)}">${escapeHtml(ev.capNumber)}</span>
+            <div class="plan-event-row ${rowClass} ${totalCount > 1 ? 'is-grouped' : ''}" ${singleMember ? `data-player-id="${escapeHtml(singleMember.playerId)}"` : ''}>
+              ${
+                singleMember
+                  ? `<span class="plan-cap-sm" style="background: ${escapeHtml(singleMember.color)}">${escapeHtml(singleMember.capNumber)}</span>`
+                  : `<span class="plan-group-badge">${totalCount}×</span>`
+              }
               <div class="plan-event-main">
-                <div class="plan-event-title">${escapeHtml(ev.name)}</div>
+                <div class="plan-event-title">${escapeHtml(grp.name)}</div>
                 <div class="plan-event-meta">
-                  <span>${escapeHtml(ev.playerName)}</span>
-                  <span><span class="layer-dot-inline" style="background: ${layerColors[ev.layer] || '#94A3B8'}"></span> ${layerNames[ev.layer] || 'Sport'}</span>
+                  <span>${singleMember ? escapeHtml(singleMember.playerName) : `${totalCount} hráčů`}</span>
+                  <span><span class="layer-dot-inline" style="background: ${layerColors[grp.layer] || '#94A3B8'}"></span> ${layerNames[grp.layer] || 'Sport'}</span>
                   <span>${timeText}${loadText}</span>
                 </div>
+                ${membersChipsHtml}
               </div>
               <span class="quest-reward-pill ${pillClass}">${pillText}</span>
             </div>
@@ -1111,8 +1311,14 @@ function renderTeamPlan() {
     })
     .join('');
 
-  els.teamPlanList.querySelectorAll('.plan-event-row').forEach((row) => {
+  els.teamPlanList.querySelectorAll('.plan-event-row[data-player-id]').forEach((row) => {
     row.addEventListener('click', () => openPlayerDrawer(row.dataset.playerId));
+  });
+  els.teamPlanList.querySelectorAll('.plan-member-chip').forEach((chip) => {
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openPlayerDrawer(chip.dataset.playerId);
+    });
   });
 }
 
@@ -1810,6 +2016,56 @@ function renderAdminFollowedList() {
 }
 
 // Event Listeners
+function closeHeaderMenu() {
+  if (els.headerMenuDropdown) els.headerMenuDropdown.hidden = true;
+  if (els.headerMenuBtn) els.headerMenuBtn.setAttribute('aria-expanded', 'false');
+}
+
+if (els.headerMenuBtn && els.headerMenuDropdown) {
+  els.headerMenuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = !els.headerMenuDropdown.hidden;
+    els.headerMenuDropdown.hidden = isOpen;
+    els.headerMenuBtn.setAttribute('aria-expanded', String(!isOpen));
+  });
+
+  els.headerMenuDropdown.addEventListener('click', () => {
+    closeHeaderMenu();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (els.headerMenuWrap && !els.headerMenuWrap.contains(e.target)) {
+      closeHeaderMenu();
+    }
+  });
+}
+
+function switchMainTab(tabName) {
+  const valid = ['race', 'decisions', 'plan'].includes(tabName) ? tabName : 'race';
+  state.activeTab = valid;
+
+  els.mainNavTabs.forEach((btn) => {
+    const active = btn.dataset.mainTab === valid;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  if (els.viewRace) els.viewRace.hidden = valid !== 'race';
+  if (els.viewDecisions) els.viewDecisions.hidden = valid !== 'decisions';
+  if (els.viewPlan) els.viewPlan.hidden = valid !== 'plan';
+
+  if (valid === 'race' && state.snapshot) {
+    requestAnimationFrame(() => renderCurrentFrame());
+  }
+}
+
+els.mainNavTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    switchMainTab(tab.dataset.mainTab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+});
+
 function switchLayer(targetLayer) {
   state.layer = targetLayer;
   els.layerTabs.forEach((t) => {
@@ -1834,6 +2090,7 @@ els.planFilterBtns.forEach((btn) => {
 
 if (els.jumpToAllLayerBtn) {
   els.jumpToAllLayerBtn.addEventListener('click', () => {
+    switchMainTab('race');
     switchLayer('all');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
@@ -2348,6 +2605,7 @@ els.playerDrawerBackdrop.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    closeHeaderMenu();
     closeJoinModal();
     closePlayerDrawer();
     closeIdentityModal();

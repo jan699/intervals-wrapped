@@ -719,6 +719,14 @@ export function buildRaceSnapshot(room, options = {}) {
   // Aggregated 'Rozhodování' canoe polo tactical A/B situations
   const decisions = buildDecisionsBoard(room, players, oldest, newest);
 
+  const syncablePlayers = players.filter((p) => !p.isDemo && (p.source === 'api' || p.source === 'followed'));
+  let latestSyncedAt = null;
+  for (const p of syncablePlayers) {
+    if (p.lastSyncedAt && (!latestSyncedAt || String(p.lastSyncedAt) > String(latestSyncedAt))) {
+      latestSyncedAt = p.lastSyncedAt;
+    }
+  }
+
   return {
     room: {
       code: room.code,
@@ -727,6 +735,8 @@ export function buildRaceSnapshot(room, options = {}) {
       isDemo: Boolean(room.isDemo),
       hasTeamApiKey: Boolean(room.encryptedTeamApiKey || process.env.INTERVALS_TEAM_API_KEY),
       hasAdminToken: Boolean(room.roomAdminToken),
+      hasSyncablePlayers: syncablePlayers.length > 0,
+      lastSyncedAt: latestSyncedAt,
       playerCount: players.length,
       hiddenCount: hiddenPlayers.length,
     },

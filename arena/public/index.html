@@ -55,248 +55,332 @@
 
           <button
             type="button"
-            class="btn btn-ghost identity-pill-btn"
-            id="deviceIdentityBtn"
-            title="Vybrat, který hráč jsi na tomto zařízení"
-            hidden
-          >
-            👤 <span id="deviceIdentityLabel">Kdo jsi?</span>
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-admin"
-            id="adminManageBtn"
-            title="Správa hráčů a nastavení místnosti (Správce)"
-            hidden
-          >
-            👑 Správce
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-ghost"
-            id="copyInviteBtn"
-            title="Zkopírovat odkaz pro spoluhráče"
-          >
-            Pozvat tým
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-ghost"
+            class="btn btn-primary btn-sync-main"
             id="syncRoomBtn"
             title="Stáhnout nejnovější tréninky všech hráčů z Intervals.icu"
           >
             <span class="sync-dot" id="syncDot"></span>
-            Synchronizovat
+            <span class="sync-btn-text">
+              <span>Synchronizovat</span>
+              <small class="sync-btn-sub" id="lastSyncedLabel">Aktualizováno</small>
+            </span>
           </button>
 
-          <button type="button" class="btn btn-primary" id="openJoinBtn">
-            + Připojit se přes API
-          </button>
-        </div>
-      </header>
+          <div class="header-menu-wrap" id="headerMenuWrap">
+            <button
+              type="button"
+              class="btn btn-ghost header-menu-btn"
+              id="headerMenuBtn"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              title="Menu místnosti a profilu"
+            >
+              <span id="headerMenuLabel">☰ Menu</span>
+              <span class="menu-caret" aria-hidden="true">▾</span>
+            </button>
+            <div class="header-menu-dropdown" id="headerMenuDropdown" role="menu" hidden>
+              <button
+                type="button"
+                class="menu-item-btn"
+                id="deviceIdentityBtn"
+                role="menuitem"
+                hidden
+              >
+                <span class="menu-item-icon">👤</span>
+                <span class="menu-item-text">
+                  <strong id="deviceIdentityLabel">Kdo jsi?</strong>
+                  <small>Změnit hráče pro toto zařízení</small>
+                </span>
+              </button>
 
-      <!-- Control Bar: Sport Layers + Period + Metric -->
-      <section class="control-bar" aria-label="Nastavení závodu">
-        <div class="layer-tabs" role="tablist" aria-label="Sportovní vrstvy">
-          <button
-            type="button"
-            class="layer-tab is-active"
-            role="tab"
-            aria-selected="true"
-            data-layer="water"
-            id="layerTab-water"
-          >
-            <span class="layer-swatch" style="--swatch: #0EA5E9"></span>
-            <span>Kanoepolo &amp; Kajak</span>
-          </button>
-          <button
-            type="button"
-            class="layer-tab"
-            role="tab"
-            aria-selected="false"
-            data-layer="cycling"
-            id="layerTab-cycling"
-          >
-            <span class="layer-swatch" style="--swatch: #FF5A36"></span>
-            <span>Cyklistika</span>
-          </button>
-          <button
-            type="button"
-            class="layer-tab"
-            role="tab"
-            aria-selected="false"
-            data-layer="strength"
-            id="layerTab-strength"
-          >
-            <span class="layer-swatch" style="--swatch: #F59E0B"></span>
-            <span>Síla &amp; Posilovna</span>
-          </button>
-          <button
-            type="button"
-            class="layer-tab"
-            role="tab"
-            aria-selected="false"
-            data-layer="all"
-            id="layerTab-all"
-          >
-            <span class="layer-swatch" style="--swatch: #10B981"></span>
-            <span>Celkový závod</span>
-          </button>
-        </div>
+              <button
+                type="button"
+                class="menu-item-btn is-admin"
+                id="adminManageBtn"
+                role="menuitem"
+                hidden
+              >
+                <span class="menu-item-icon">👑</span>
+                <span class="menu-item-text">
+                  <strong>Správce místnosti</strong>
+                  <small>Přidat / smazat hráče a místnost</small>
+                </span>
+              </button>
 
-        <div class="filter-group">
-          <div class="segmented" role="group" aria-label="Časové období" id="periodGroup">
-            <button type="button" class="seg-btn" data-period="7d">7 dní</button>
-            <button type="button" class="seg-btn is-active" data-period="30d">30 dní</button>
-            <button type="button" class="seg-btn" data-period="90d">90 dní</button>
-            <button type="button" class="seg-btn" data-period="season">Sezóna</button>
-          </div>
+              <button
+                type="button"
+                class="menu-item-btn"
+                id="copyInviteBtn"
+                role="menuitem"
+              >
+                <span class="menu-item-icon">📤</span>
+                <span class="menu-item-text">
+                  <strong>Pozvat tým &amp; návod</strong>
+                  <small>Odkaz do místnosti, Follow i API</small>
+                </span>
+              </button>
 
-          <label class="select-wrap" for="metricSelect">
-            <span class="sr-only">Metrika závodu</span>
-            <select id="metricSelect" class="metric-select">
-              <option value="load">Zátěž (Load / TSS)</option>
-              <option value="time">Čas tréninku (h)</option>
-              <option value="distance">Vzdálenost (km)</option>
-              <option value="ctl">Kondice (CTL)</option>
-              <option value="sessions">Počet tréninků</option>
-            </select>
-          </label>
-        </div>
-      </section>
-
-      <!-- Main Arena + Leaderboard Grid -->
-      <main class="arena-grid">
-        <!-- Left: Live Interactive Race Track -->
-        <section class="arena-panel" aria-label="Závodní dráha">
-          <div class="arena-header">
-            <div>
-              <h2 class="arena-title" id="arenaLayerTitle">Kanoepolo &amp; Kajak – Živý závod</h2>
-              <p class="arena-desc" id="arenaLayerDesc">
-                Klikni na libovolný kajak pro detailní telemetrii nebo spusť přehrání průběhu.
-              </p>
-            </div>
-            <div class="team-summary-strip" id="teamSummaryStrip">
-              <div class="mini-stat">
-                <span class="mini-stat-label">Týmový Load</span>
-                <strong class="mini-stat-val" id="teamLoadVal">–</strong>
-              </div>
-              <div class="mini-stat">
-                <span class="mini-stat-label">Odtrénováno</span>
-                <strong class="mini-stat-val" id="teamTimeVal">–</strong>
-              </div>
-              <div class="mini-stat">
-                <span class="mini-stat-label">Vzdálenost</span>
-                <strong class="mini-stat-val" id="teamDistVal">–</strong>
-              </div>
-            </div>
-          </div>
-
-          <div class="canvas-stage" id="canvasStage">
-            <canvas id="raceCanvas" aria-label="Animovaná závodní dráha hráčů"></canvas>
-            <div class="overtake-banner" id="overtakeBanner" aria-live="polite"></div>
-            <div class="canvas-empty" id="canvasEmpty" hidden>
-              <p>V této místnosti zatím není žádný hráč.</p>
-              <button type="button" class="btn btn-primary" id="emptyJoinBtn">
-                Připojit první účet z Intervals.icu
+              <button
+                type="button"
+                class="menu-item-btn"
+                id="openJoinBtn"
+                role="menuitem"
+              >
+                <span class="menu-item-icon">🔌</span>
+                <span class="menu-item-text">
+                  <strong>Připojit vlastní API / CSV</strong>
+                  <small>Pro osobní účet nebo data ze Stravy</small>
+                </span>
               </button>
             </div>
           </div>
+        </div>
+      </header>
 
-          <!-- Replay Controls -->
-          <div class="replay-bar">
+      <!-- Main 3-Tab Navigation (top on desktop, sticky bottom bar on mobile) -->
+      <nav class="main-nav" id="mainNav" role="tablist" aria-label="Hlavní sekce">
+        <button
+          type="button"
+          class="main-nav-tab is-active"
+          role="tab"
+          aria-selected="true"
+          data-main-tab="race"
+          id="mainTab-race"
+        >
+          <span class="main-nav-icon" aria-hidden="true">🏁</span>
+          <span>Závod</span>
+        </button>
+        <button
+          type="button"
+          class="main-nav-tab"
+          role="tab"
+          aria-selected="false"
+          data-main-tab="decisions"
+          id="mainTab-decisions"
+        >
+          <span class="main-nav-icon" aria-hidden="true">🧠</span>
+          <span>Rozhodování</span>
+          <span class="nav-badge" id="navDecisionsBadge" hidden>0</span>
+        </button>
+        <button
+          type="button"
+          class="main-nav-tab"
+          role="tab"
+          aria-selected="false"
+          data-main-tab="plan"
+          id="mainTab-plan"
+        >
+          <span class="main-nav-icon" aria-hidden="true">📅</span>
+          <span>Plán &amp; Questy</span>
+        </button>
+      </nav>
+
+      <!-- TAB 1: RACE VIEW -->
+      <div class="main-view" id="view-race" role="tabpanel" aria-labelledby="mainTab-race">
+        <!-- Control Bar: Sport Layers + Period + Metric -->
+        <section class="control-bar" aria-label="Nastavení závodu">
+          <div class="layer-tabs" role="tablist" aria-label="Sportovní vrstvy">
             <button
               type="button"
-              class="btn btn-replay"
-              id="playReplayBtn"
-              aria-label="Přehrát průběh závodu a předjíždění"
+              class="layer-tab is-active"
+              role="tab"
+              aria-selected="true"
+              data-layer="all"
+              id="layerTab-all"
             >
-              ▶ Přehrát průběh
+              <span class="layer-swatch" style="--swatch: #10B981"></span>
+              <span>Celkový závod</span>
             </button>
-            <button type="button" class="btn btn-speed" id="speedToggleBtn" title="Rychlost přehrávání">
-              1×
+            <button
+              type="button"
+              class="layer-tab"
+              role="tab"
+              aria-selected="false"
+              data-layer="water"
+              id="layerTab-water"
+            >
+              <span class="layer-swatch" style="--swatch: #0EA5E9"></span>
+              <span>Kanoepolo &amp; Kajak</span>
             </button>
-            <input
-              type="range"
-              id="timelineSlider"
-              class="timeline-slider"
-              min="0"
-              max="29"
-              value="29"
-              aria-label="Časová osa závodu"
-            />
-            <span class="timeline-date" id="timelineDateLabel">–</span>
+            <button
+              type="button"
+              class="layer-tab"
+              role="tab"
+              aria-selected="false"
+              data-layer="cycling"
+              id="layerTab-cycling"
+            >
+              <span class="layer-swatch" style="--swatch: #FF5A36"></span>
+              <span>Cyklistika</span>
+            </button>
+            <button
+              type="button"
+              class="layer-tab"
+              role="tab"
+              aria-selected="false"
+              data-layer="strength"
+              id="layerTab-strength"
+            >
+              <span class="layer-swatch" style="--swatch: #F59E0B"></span>
+              <span>Síla &amp; Posilovna</span>
+            </button>
+          </div>
+
+          <div class="filter-group">
+            <div class="segmented" role="group" aria-label="Časové období" id="periodGroup">
+              <button type="button" class="seg-btn" data-period="7d">7 dní</button>
+              <button type="button" class="seg-btn is-active" data-period="30d">30 dní</button>
+              <button type="button" class="seg-btn" data-period="90d">90 dní</button>
+              <button type="button" class="seg-btn" data-period="season">Sezóna</button>
+            </div>
+
+            <label class="select-wrap" for="metricSelect">
+              <span class="sr-only">Metrika závodu</span>
+              <select id="metricSelect" class="metric-select">
+                <option value="load">Zátěž (Load / TSS)</option>
+                <option value="time">Čas tréninku (h)</option>
+                <option value="distance">Vzdálenost (km)</option>
+                <option value="ctl">Kondice (CTL)</option>
+                <option value="sessions">Počet tréninků</option>
+              </select>
+            </label>
           </div>
         </section>
 
-        <!-- Right: Live Standings & Overtake Feed -->
-        <aside class="sidebar-panel" aria-label="Žebříček a průběh">
-          <div class="panel-header">
-            <h2>Pořadí v aréně</h2>
-            <span class="player-count-tag" id="playerCountTag">0 hráčů</span>
-          </div>
+        <!-- Main Arena + Leaderboard Grid -->
+        <main class="arena-grid">
+          <!-- Left: Live Interactive Race Track -->
+          <section class="arena-panel" aria-label="Závodní dráha">
+            <div class="arena-header">
+              <div>
+                <h2 class="arena-title" id="arenaLayerTitle">Celkový závod – Živý závod</h2>
+                <p class="arena-desc" id="arenaLayerDesc">
+                  Klikni na libovolného hráče pro detailní telemetrii nebo spusť přehrání průběhu.
+                </p>
+              </div>
+              <div class="team-summary-strip" id="teamSummaryStrip">
+                <div class="mini-stat">
+                  <span class="mini-stat-label">Týmový Load</span>
+                  <strong class="mini-stat-val" id="teamLoadVal">–</strong>
+                </div>
+                <div class="mini-stat">
+                  <span class="mini-stat-label">Odtrénováno</span>
+                  <strong class="mini-stat-val" id="teamTimeVal">–</strong>
+                </div>
+                <div class="mini-stat">
+                  <span class="mini-stat-label">Vzdálenost</span>
+                  <strong class="mini-stat-val" id="teamDistVal">–</strong>
+                </div>
+              </div>
+            </div>
 
-          <ol class="standings-list" id="standingsList"></ol>
+            <div class="canvas-stage" id="canvasStage">
+              <canvas id="raceCanvas" aria-label="Animovaná závodní dráha hráčů"></canvas>
+              <div class="overtake-banner" id="overtakeBanner" aria-live="polite"></div>
+              <div class="canvas-empty" id="canvasEmpty" hidden>
+                <p>V této místnosti zatím není žádný hráč.</p>
+                <button type="button" class="btn btn-primary" id="emptyJoinBtn">
+                  Připojit první účet z Intervals.icu
+                </button>
+              </div>
+            </div>
 
-          <div class="hidden-players-bar" id="hiddenPlayersBar" hidden></div>
+            <!-- Replay Controls -->
+            <div class="replay-bar">
+              <button
+                type="button"
+                class="btn btn-replay"
+                id="playReplayBtn"
+                aria-label="Přehrát průběh závodu a předjíždění"
+              >
+                ▶ Přehrát průběh
+              </button>
+              <button type="button" class="btn btn-speed" id="speedToggleBtn" title="Rychlost přehrávání">
+                1×
+              </button>
+              <input
+                type="range"
+                id="timelineSlider"
+                class="timeline-slider"
+                min="0"
+                max="29"
+                value="29"
+                aria-label="Časová osa závodu"
+              />
+              <span class="timeline-date" id="timelineDateLabel">–</span>
+            </div>
+          </section>
 
-          <div class="overtake-feed-box">
-            <h3>Poslední předjetí</h3>
-            <ul class="overtake-list" id="overtakeList"></ul>
-          </div>
-        </aside>
-      </main>
+          <!-- Right: Live Standings & Overtake Feed -->
+          <aside class="sidebar-panel" aria-label="Žebříček a průběh">
+            <div class="panel-header">
+              <h2>Pořadí v aréně</h2>
+              <span class="player-count-tag" id="playerCountTag">0 hráčů</span>
+            </div>
 
-      <!-- Kanoepolo Rozhodování (A vs B Tactical Situations) -->
-      <section class="panel-card decisions-section" id="decisionsSection" aria-label="Kanoepolo Rozhodování">
-        <div class="panel-header">
-          <div>
-            <h2>Kanoepolo Rozhodování (A vs B)</h2>
-            <p class="panel-sub">
-              Vyplň situaci v Intervals.icu (Mark done) a klikni na Synchronizovat – odpovědi týmu i bonus +15 TSS se načtou automaticky. S vlastním API klíčem můžeš odpovídat i přímo odsud.
-            </p>
-          </div>
-          <span class="player-count-tag" id="decisionsCountTag">0 situací</span>
-        </div>
-        <div class="decisions-grid" id="decisionsList"></div>
-      </section>
+            <ol class="standings-list" id="standingsList"></ol>
 
-      <!-- Team Plan & Training Quests Section -->
-      <section class="quests-grid" aria-label="Plán týmu a tréninkové questy">
-        <div class="panel-card">
+            <div class="hidden-players-bar" id="hiddenPlayersBar" hidden></div>
+
+            <div class="overtake-feed-box">
+              <h3>Poslední předjetí</h3>
+              <ul class="overtake-list" id="overtakeList"></ul>
+            </div>
+          </aside>
+        </main>
+      </div>
+
+      <!-- TAB 2: DECISIONS VIEW -->
+      <div class="main-view" id="view-decisions" role="tabpanel" aria-labelledby="mainTab-decisions" hidden>
+        <section class="panel-card decisions-section" id="decisionsSection" aria-label="Kanoepolo Rozhodování">
           <div class="panel-header">
             <div>
-              <h2>Nadcházející plán týmu</h2>
-              <p class="panel-sub">Naplánované tréninky a závody z Intervals.icu kalendáře (příštích 10 dní)</p>
-            </div>
-            <div class="segmented segmented-sm" role="group" aria-label="Filtr plánu" id="planFilterGroup">
-              <button type="button" class="seg-btn is-active" data-plan-layer="all">Vše</button>
-              <button type="button" class="seg-btn" data-plan-layer="water">Voda</button>
-              <button type="button" class="seg-btn" data-plan-layer="cycling">Kolo</button>
-              <button type="button" class="seg-btn" data-plan-layer="strength">Síla</button>
-            </div>
-          </div>
-          <div class="team-plan-body" id="teamPlanList"></div>
-        </div>
-
-        <div class="panel-card">
-          <div class="panel-header">
-            <div>
-              <h2>Tréninkové Questy</h2>
+              <h2>Kanoepolo Rozhodování (A vs B)</h2>
               <p class="panel-sub">
-                Splněný plánovaný trénink přidává <strong>+15 až +45 TSS</strong> (závod <strong>+50 TSS</strong>) v Celkovém závodě.
+                Vyplň situaci v Intervals.icu (Mark done) a odpovědi týmu i bonus +15 TSS se načtou automaticky.
               </p>
             </div>
-            <button type="button" class="btn btn-ghost btn-sm" id="jumpToAllLayerBtn">
-              Zobrazit Celkový závod
-            </button>
+            <span class="player-count-tag" id="decisionsCountTag">0 situací</span>
           </div>
-          <div class="quests-board-body" id="questsBoard"></div>
-        </div>
-      </section>
+          <div class="decisions-grid" id="decisionsList"></div>
+        </section>
+      </div>
+
+      <!-- TAB 3: PLAN & QUESTS VIEW -->
+      <div class="main-view" id="view-plan" role="tabpanel" aria-labelledby="mainTab-plan" hidden>
+        <section class="quests-grid" aria-label="Plán týmu a tréninkové questy">
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2>Nadcházející plán týmu</h2>
+                <p class="panel-sub">Naplánované tréninky a závody z Intervals.icu kalendáře (příštích 10 dní)</p>
+              </div>
+              <div class="segmented segmented-sm" role="group" aria-label="Filtr plánu" id="planFilterGroup">
+                <button type="button" class="seg-btn is-active" data-plan-layer="all">Vše</button>
+                <button type="button" class="seg-btn" data-plan-layer="water">Voda</button>
+                <button type="button" class="seg-btn" data-plan-layer="cycling">Kolo</button>
+                <button type="button" class="seg-btn" data-plan-layer="strength">Síla</button>
+              </div>
+            </div>
+            <div class="team-plan-body" id="teamPlanList"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-header">
+              <div>
+                <h2>Tréninkové Questy</h2>
+                <p class="panel-sub">
+                  Splněný plánovaný trénink přidává <strong>+15 až +45 TSS</strong> (závod <strong>+50 TSS</strong>) v Celkovém závodě.
+                </p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="jumpToAllLayerBtn">
+                Zobrazit Celkový závod
+              </button>
+            </div>
+            <div class="quests-board-body" id="questsBoard"></div>
+          </div>
+        </section>
+      </div>
 
       <!-- Footer -->
       <footer class="app-footer">
