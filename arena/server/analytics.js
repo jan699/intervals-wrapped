@@ -894,7 +894,15 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
     }
   }
 
-  const todayMs = (parseIsoDate(newest) || new Date()).getTime();
+  function getIsoWeekStartMs(dateStr) {
+    const d = parseIsoDate(dateStr) || new Date();
+    const utc = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const dayNum = utc.getUTCDay() || 7; // Mon=1 .. Sun=7
+    utc.setUTCDate(utc.getUTCDate() - (dayNum - 1));
+    return utc.getTime();
+  }
+
+  const currentWeekStartMs = getIsoWeekStartMs(newest);
 
   return [...map.values()]
     .map((entry) => {
@@ -904,10 +912,12 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
       const votesA = answers.filter((a) => a.choice === 'A').length;
       const votesB = answers.filter((a) => a.choice === 'B').length;
       const { promptText, coachControl } = splitDecisionDescription(entry.description);
-      const distMs = Math.abs(((parseIsoDate(entry.date) || new Date()).getTime()) - todayMs);
+      const entryWeekStartMs = getIsoWeekStartMs(entry.date);
+      const weekOffset = Math.round((entryWeekStartMs - currentWeekStartMs) / (7 * 86400000));
       return {
         key: entry.key,
         date: entry.date,
+        weekOffset,
         name: entry.name,
         description: promptText,
         coachControl,
@@ -918,10 +928,13 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
         totalVotes: answers.length,
         answers,
         playerEvents: entry.playerEvents,
-        _distMs: distMs,
       };
     })
-    .sort((a, b) => a._distMs - b._distMs || String(b.date).localeCompare(String(a.date)))
-    .slice(0, 12)
-    .map(({ _distMs, ...rest }) => rest);
+    .sort((a, b) => {
+      const absDiff = Math.abs(a.weekOffset) - Math.abs(b.weekOffset);
+      if (absDiff !== 0) return absDiff;
+      if (a.weekOffset !== b.weekOffset) return a.weekOffset - b.weekOffset;
+      return String(a.date).localeCompare(String(b.date));
+    })
+    .slice(0, 60);
 }

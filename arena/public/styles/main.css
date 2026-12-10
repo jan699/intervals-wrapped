@@ -1101,37 +1101,159 @@ body {
 
 /* Kanoepolo Rozhodování (A vs B) */
 .decisions-grid {
-  padding: 16px 18px 20px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-  gap: 16px;
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .decision-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
   border-radius: var(--radius-md);
   background: var(--bg-surface-2);
   border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  transition: opacity 0.18s ease, border-color 0.18s ease, filter 0.18s ease;
 }
 
 .decision-card.is-answered {
   border-color: rgba(16, 185, 129, 0.35);
 }
 
-.decision-head {
+.decision-card.is-adjacent-week:not([open]) {
+  opacity: 0.62;
+  filter: saturate(0.72);
+}
+
+.decision-card.is-adjacent-week:hover,
+.decision-card.is-adjacent-week[open] {
+  opacity: 1;
+  filter: none;
+}
+
+.decision-summary {
+  list-style: none;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  padding: 12px 15px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.decision-summary::-webkit-details-marker {
+  display: none;
+}
+
+.decision-summary:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.decision-summary-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.decision-summary-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.decision-summary-right {
+  display: flex;
+  align-items: center;
   gap: 10px;
+  flex-shrink: 0;
+}
+
+.decision-chevron {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  transition: transform 0.16s ease;
+}
+
+.decision-card[open] > .decision-summary .decision-chevron,
+.decisions-more[open] > .decisions-more-summary .decision-chevron {
+  transform: rotate(180deg);
+}
+
+.decision-body {
+  padding: 0 15px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+}
+
+.week-pill {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.week-pill.week-current {
+  background: rgba(14, 165, 233, 0.22);
+  color: #7dd3fc;
+}
+
+.week-pill.week-adjacent {
+  background: rgba(148, 184, 218, 0.14);
+  color: var(--text-secondary);
+}
+
+.week-pill.week-other {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+}
+
+.decisions-more {
+  margin-top: 4px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-strong);
+  background: rgba(8, 17, 27, 0.35);
+  overflow: hidden;
+}
+
+.decisions-more-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.decisions-more-summary::-webkit-details-marker {
+  display: none;
+}
+
+.decisions-more-summary:hover {
+  color: var(--text-primary);
+}
+
+.decisions-more-list {
+  padding: 0 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .decision-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 0.98rem;
+  font-size: 0.96rem;
   font-weight: 700;
   color: var(--text-primary);
 }
@@ -1140,7 +1262,6 @@ body {
   font-family: var(--font-mono);
   font-size: 0.74rem;
   color: var(--text-muted);
-  margin-top: 2px;
 }
 
 .decision-desc {
