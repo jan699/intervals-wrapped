@@ -108,6 +108,20 @@ export class ArenaStore {
     if (!existing) {
       this.data.rooms['DEMO-POLO'] = createDemoRoom();
       this.save({ skipRemote });
+      return;
+    }
+
+    // Upgrade legacy DEMO-POLO demo players that were saved before calendar events existed
+    const needsEvents =
+      Array.isArray(existing.players) &&
+      existing.players.some((p) => p.isDemo && (!Array.isArray(p.events) || p.events.length === 0));
+    if (needsEvents) {
+      const fresh = createDemoRoom();
+      const freshById = new Map(fresh.players.map((p) => [p.id, p]));
+      existing.players = existing.players.map((p) =>
+        p.isDemo && freshById.has(p.id) ? freshById.get(p.id) : p
+      );
+      this.save({ skipRemote });
     }
   }
 
@@ -193,6 +207,7 @@ export class ArenaStore {
       if (payload.athleteId) existing.athleteId = payload.athleteId;
       existing.activities = payload.activities || existing.activities;
       existing.wellness = payload.wellness || existing.wellness;
+      existing.events = payload.events || existing.events || [];
       existing.omittedStravaCount = payload.omittedStravaCount ?? existing.omittedStravaCount ?? 0;
       existing.lastSyncedAt = new Date().toISOString();
       if (!existing.playerToken) existing.playerToken = generateToken();
@@ -216,6 +231,7 @@ export class ArenaStore {
       omittedStravaCount: payload.omittedStravaCount || 0,
       activities: payload.activities || [],
       wellness: payload.wellness || [],
+      events: payload.events || [],
     };
 
     room.players.push(player);
@@ -228,7 +244,7 @@ export class ArenaStore {
     return decryptSecret(player.encryptedApiKey, this.encKey);
   }
 
-  updatePlayerSyncData(roomCode, playerId, { activities, wellness, omittedStravaCount, athleteId }) {
+  updatePlayerSyncData(roomCode, playerId, { activities, wellness, events, omittedStravaCount, athleteId }) {
     const room = this.getRoom(roomCode);
     if (!room) return null;
     const player = room.players.find((p) => p.id === playerId);
@@ -236,6 +252,7 @@ export class ArenaStore {
 
     player.activities = activities;
     player.wellness = wellness;
+    if (Array.isArray(events)) player.events = events;
     player.omittedStravaCount = omittedStravaCount || 0;
     if (athleteId) player.athleteId = athleteId;
     player.lastSyncedAt = new Date().toISOString();

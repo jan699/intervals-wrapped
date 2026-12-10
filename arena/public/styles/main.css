@@ -1099,6 +1099,231 @@ body {
   background: var(--border-subtle);
 }
 
+/* Team Plan & Training Quests */
+.quests-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.panel-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.panel-sub {
+  margin: 3px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.panel-sub strong {
+  color: var(--text-primary);
+}
+
+.segmented-sm .seg-btn {
+  padding: 5px 9px;
+  font-size: 0.76rem;
+}
+
+.btn-sm {
+  padding: 6px 11px;
+  font-size: 0.78rem;
+}
+
+.team-plan-body,
+.quests-board-body {
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.plan-day-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.plan-day-heading {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.plan-day-heading.is-today {
+  color: #38bdf8;
+}
+
+.plan-event-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.plan-event-row:hover {
+  background: var(--bg-surface-2);
+  border-color: var(--border-strong);
+}
+
+.plan-event-row.is-race {
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.07);
+}
+
+.plan-event-row.is-done {
+  border-color: rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.07);
+}
+
+.plan-cap-sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #061019;
+}
+
+.plan-event-main {
+  min-width: 0;
+}
+
+.plan-event-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plan-event-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.layer-dot-inline {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.quest-reward-pill {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  white-space: nowrap;
+}
+
+.quest-reward-pill.is-race {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+}
+
+.quest-reward-pill.is-done {
+  background: rgba(16, 185, 129, 0.26);
+  color: #a7f3d0;
+}
+
+.quest-player-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.quest-player-row:hover {
+  background: var(--bg-surface-2);
+}
+
+.quest-player-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.quest-player-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.quest-player-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quest-bonus-val {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #6ee7b7;
+  flex-shrink: 0;
+}
+
+.quest-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.quest-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #34d399);
+}
+
+.quest-sub-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.quest-badge-inline {
+  color: #6ee7b7;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
 /* Footer */
 .app-footer {
   display: flex;
@@ -1162,7 +1387,8 @@ body {
 
 /* Responsive */
 @media (max-width: 1060px) {
-  .arena-grid {
+  .arena-grid,
+  .quests-grid {
     grid-template-columns: 1fr;
   }
   .standings-list {

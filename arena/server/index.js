@@ -208,6 +208,7 @@ export function createArenaServer({
             playerToken: body.playerToken,
             activities: synced.activities,
             wellness: synced.wellness,
+            events: synced.events || [],
             omittedStravaCount: synced.omittedStravaCount,
           });
           await store.flush();

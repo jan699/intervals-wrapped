@@ -94,6 +94,7 @@ export function normalizeHydratedDb(raw) {
         ...p,
         activities: Array.isArray(p.activities) ? p.activities : [],
         wellness: Array.isArray(p.wellness) ? p.wellness : [],
+        events: Array.isArray(p.events) ? p.events : [],
       }));
 
     rooms[code] = {
