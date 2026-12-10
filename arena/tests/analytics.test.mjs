@@ -152,4 +152,49 @@ test('classifySportLayer recognizes Czech stretching, strength without diacritic
   assert.equal(classifySportLayer('Other', 'Kompenzační cvičení'), 'strength');
 });
 
+test('Rozhodování situations beyond 14 days are included and Kontrola až po vlastní odpovědi is split out', () => {
+  const room = {
+    code: 'CZE-1',
+    name: 'CZE MU18',
+    createdAt: '2026-01-01T00:00:00Z',
+    players: [
+      {
+        id: 'p1',
+        name: 'Suk',
+        capNumber: '7',
+        color: '#0EA5E9',
+        activities: [],
+        wellness: [],
+        events: [
+          {
+            id: '999',
+            date: '2026-12-10',
+            category: 'WORKOUT',
+            type: 'Other',
+            name: 'Rozhodování | Zakončení a zajištění',
+            description:
+              'Modelová situace: Spoluhráč střílí. Volba: A: dorážka. B: chráníš střed. Kontrola až po vlastní odpovědi: B zachovává zajištění.\n\nRozhodnutí\n- 1m Přečti situaci',
+            moving_time: 480,
+            icu_training_load: 0,
+          },
+        ],
+      },
+    ],
+  };
+
+  const snap = buildRaceSnapshot(room, {
+    layer: 'all',
+    metric: 'load',
+    period: '30d',
+    referenceDate: '2026-05-01',
+  });
+
+  assert.equal(snap.decisions.length, 1);
+  assert.equal(snap.decisions[0].name, 'Rozhodování | Zakončení a zajištění');
+  assert.equal(snap.decisions[0].coachControl, 'B zachovává zajištění.');
+  assert.equal(snap.decisions[0].description.includes('B zachovává zajištění'), false);
+  assert.equal(snap.decisions[0].description.includes('Modelová situace:'), true);
+});
+
+
 

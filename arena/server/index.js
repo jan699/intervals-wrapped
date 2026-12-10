@@ -248,15 +248,35 @@ export function createArenaServer({
                 apiKey,
               });
               store.updatePlayerSyncData(room.code, player.id, synced);
-              results.push({ id: player.id, name: player.name, status: 'ok', count: synced.activities.length });
+              const evList = Array.isArray(synced.events) ? synced.events : [];
+              const decCount = evList.filter((e) =>
+                /rozhodov/.test(
+                  String(e.name || '')
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .toLowerCase()
+                )
+              ).length;
+              results.push({
+                id: player.id,
+                name: player.name,
+                status: 'ok',
+                count: synced.activities.length,
+                eventsCount: evList.length,
+                decisionsCount: decCount,
+              });
             } catch (err) {
               results.push({ id: player.id, name: player.name, status: 'error', error: err.message });
             }
           }
           await store.flush();
 
+          const okResults = results.filter((r) => r.status === 'ok');
           return sendJson(res, 200, {
-            syncedCount: results.filter((r) => r.status === 'ok').length,
+            syncedCount: okResults.length,
+            totalActivities: okResults.reduce((s, r) => s + (r.count || 0), 0),
+            totalEvents: okResults.reduce((s, r) => s + (r.eventsCount || 0), 0),
+            totalDecisions: okResults.reduce((s, r) => s + (r.decisionsCount || 0), 0),
             results,
           });
         }
