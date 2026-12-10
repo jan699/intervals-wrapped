@@ -49,12 +49,14 @@ export function normalizeActivityRecord(raw) {
   const date = String(raw.start_date_local || raw.start_date || raw.date || '').slice(0, 10);
   const type = String(raw.type || 'Workout').trim();
   const name = String(raw.name || type).trim();
+  const description = String(raw.description || '').trim().slice(0, 240);
   return {
     id: String(raw.id || `${date}-${type}-${Math.random().toString(36).slice(2, 7)}`),
     date,
     type,
     name,
-    layer: classifySportLayer(type, name),
+    description,
+    layer: classifySportLayer(type, name, description),
     moving_time: Number(raw.moving_time ?? raw.elapsed_time ?? 0) || 0,
     distance: Number(raw.distance ?? 0) || 0,
     icu_training_load: Number(raw.icu_training_load ?? raw.training_load ?? raw.load ?? 0) || 0,
@@ -62,20 +64,38 @@ export function normalizeActivityRecord(raw) {
   };
 }
 
-const QUEST_CATEGORIES = new Set(['WORKOUT', 'RACE_A', 'RACE_B', 'RACE_C']);
+const QUEST_CATEGORIES = new Set(['WORKOUT', 'RACE_A', 'RACE_B', 'RACE_C', 'TARGET']);
+const IGNORED_EVENT_CATEGORIES = new Set(['SICK', 'INJURED', 'HOLIDAY', 'SET_EFTP', 'SEASON_START']);
+
+export function isTrackableCalendarEvent(raw) {
+  if (!raw) return false;
+  const cat = String(raw.category || '').toUpperCase();
+  if (IGNORED_EVENT_CATEGORIES.has(cat)) return false;
+  if (QUEST_CATEGORIES.has(cat)) return true;
+  // Include custom calendar NOTE entries when they describe a workout (have sport type, duration, load, or text)
+  if (cat === 'NOTE') {
+    const hasMetrics = Number(raw.moving_time || raw.duration || raw.icu_training_load || 0) > 0;
+    const hasType = Boolean(raw.type && String(raw.type).trim());
+    const classified = classifySportLayer(raw.type, raw.name, raw.description);
+    return hasMetrics || hasType || classified !== 'other';
+  }
+  return false;
+}
 
 export function normalizeEventRecord(raw) {
   const date = String(raw.start_date_local || raw.start_date || raw.date || '').slice(0, 10);
   const category = String(raw.category || 'WORKOUT').toUpperCase();
   const type = String(raw.type || 'Workout').trim();
   const name = String(raw.name || type || 'Plánovaný trénink').trim();
+  const description = String(raw.description || '').trim().slice(0, 240);
   return {
     id: String(raw.id || `ev-${date}-${type}-${Math.random().toString(36).slice(2, 7)}`),
     date,
     category,
     type,
     name,
-    layer: classifySportLayer(type, name),
+    description,
+    layer: classifySportLayer(type, name, description),
     moving_time: Number(raw.moving_time ?? raw.duration ?? 0) || 0,
     icu_training_load: Number(raw.icu_training_load ?? raw.load ?? 0) || 0,
     paired_activity_id: raw.paired_activity_id ? String(raw.paired_activity_id) : null,
@@ -124,14 +144,19 @@ export async function syncAthleteFromIntervals({
   }
 
   const rawActivities = Array.isArray(activitiesRes.value) ? activitiesRes.value : [];
-  const validRaw = rawActivities.filter(
-    (a) =>
-      a &&
-      (Number(a.moving_time) > 0 ||
-        Number(a.elapsed_time) > 0 ||
-        Number(a.distance) > 0 ||
-        Number(a.icu_training_load) > 0)
-  );
+  const validRaw = rawActivities.filter((a) => {
+    if (!a) return false;
+    const hasMetrics =
+      Number(a.moving_time) > 0 ||
+      Number(a.elapsed_time) > 0 ||
+      Number(a.distance) > 0 ||
+      Number(a.icu_training_load) > 0;
+    if (hasMetrics) return true;
+    // Skip Strava stubs (Intervals API hides Strava fields per Strava ToS),
+    // but keep manual Intervals.icu workouts that have a custom name or description.
+    const isStravaStub = String(a.source || '').toUpperCase() === 'STRAVA';
+    return !isStravaStub && Boolean(a.name || a.description);
+  });
 
   const activities = validRaw.map(normalizeActivityRecord).filter((a) => /^\d{4}-\d{2}-\d{2}$/.test(a.date));
 
@@ -149,11 +174,7 @@ export async function syncAthleteFromIntervals({
   const events =
     eventsRes.status === 'fulfilled' && Array.isArray(eventsRes.value)
       ? eventsRes.value
-          .filter((e) => {
-            if (!e) return false;
-            const cat = String(e.category || '').toUpperCase();
-            return QUEST_CATEGORIES.has(cat);
-          })
+          .filter(isTrackableCalendarEvent)
           .map(normalizeEventRecord)
           .filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(e.date))
       : [];

@@ -69,37 +69,50 @@ const STRENGTH_TYPES = new Set([
   'Pilates',
   'RockClimbing',
   'HighIntensityIntervalTraining',
+  'Elliptical',
+  'StairStepper',
 ]);
 
+function normalizeText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
 /**
- * Classifies an Intervals.icu activity into one of the primary race layers:
+ * Classifies an Intervals.icu activity or planned event into one of the primary race layers:
  * 'water' | 'cycling' | 'strength' | 'other'
  */
-export function classifySportLayer(rawType, rawName = '') {
+export function classifySportLayer(rawType, rawName = '', rawDescription = '') {
   const type = String(rawType || '').trim();
-  const typeLower = type.toLowerCase();
-  const nameLower = String(rawName || '').toLowerCase();
+  const typeNorm = normalizeText(type);
+  const textNorm = normalizeText(`${rawName || ''} ${rawDescription || ''}`);
 
   if (
     WATER_TYPES.has(type) ||
-    /kayak|kajak|canoe|kanoe|paddle|pádlo|polo|row|vesl|sup|vodn/.test(typeLower) ||
-    /kanoepolo|canoe\s*polo|kajak|kayak|pádl|ergometr|na\s*vodě/.test(nameLower)
+    /kayak|kajak|canoe|kanoe|paddle|padlo|polo|row|vesl|sup|vodn/.test(typeNorm) ||
+    /kanoepolo|canoe\s*polo|kajak|kayak|padl|ergometr|na\s*vode/.test(textNorm)
   ) {
     return 'water';
   }
 
   if (
     CYCLING_TYPES.has(type) ||
-    /ride|cycl|bike|gravel|mtb|kolo|zwift/.test(typeLower) ||
-    /zwift|cyklo|silnička|trenažér|na\s*kole/.test(nameLower)
+    /ride|cycl|bike|gravel|mtb|kolo|zwift/.test(typeNorm) ||
+    /zwift|cyklo|silnicka|trenazer|na\s*kole/.test(textNorm)
   ) {
     return 'cycling';
   }
 
   if (
     STRENGTH_TYPES.has(type) ||
-    /weight|strength|gym|crossfit|hiit|climb|boulder|yoga|pilates|síla|posilov/.test(typeLower) ||
-    /posilov|síla|gym|core|kruhák|činky|boulder|lezení|mobilita/.test(nameLower)
+    /weight|strength|gym|crossfit|hiit|climb|boulder|yoga|joga|pilates|stretch|mobilit|rehab|sila|silov|posilov|protah|strec/.test(
+      typeNorm
+    ) ||
+    /posilov|sila|silov|gym|core|kruhak|cinky|boulder|lezeni|mobilit|protah|strec|stretch|joga|yoga|pilates|flexibil|rehab|kompenz|uvoln|cvic|shyby|klik|drep|bench|kettlebell|trx|kalisten|calisthen|bodyweight|zpevn|bricho|zada|ramen|hrazda|vybusn/.test(
+      textNorm
+    )
   ) {
     return 'strength';
   }
@@ -168,10 +181,14 @@ function buildDateAxis(oldest, newest) {
 function extractActivityLoad(a) {
   const load = Number(a.icu_training_load ?? a.training_load ?? a.load ?? 0);
   if (Number.isFinite(load) && load > 0) return load;
-  // Fallback estimate: ~45 load per hour if Intervals has no HR/power load
+  // Fallback estimate: ~42 load per hour if Intervals has no HR/power load
   const sec = Number(a.moving_time ?? a.elapsed_time ?? 0);
   if (Number.isFinite(sec) && sec > 0) {
     return Math.round((sec / 3600) * 42);
+  }
+  // Manual text-only workout (e.g. stretching/strength logged without timer)
+  if (a.name || a.description) {
+    return 20;
   }
   return 0;
 }
@@ -258,7 +275,7 @@ export function evaluatePlayerQuests(rawEvents, rawActivities, oldest, newest) {
 
   for (const ev of periodEvents) {
     const day = String(ev.date || ev.start_date_local || '').slice(0, 10);
-    const evLayer = ev.layer || classifySportLayer(ev.type, ev.name);
+    const evLayer = classifySportLayer(ev.type, ev.name, ev.description);
     const reward = computeQuestReward(ev);
 
     let matchedAct = null;
@@ -274,7 +291,7 @@ export function evaluatePlayerQuests(rawEvents, rawActivities, oldest, newest) {
       matchedAct =
         sameDayActs.find((a) => {
           if (a.id && usedActivityIds.has(a.id)) return false;
-          const actLayer = a.layer || classifySportLayer(a.type, a.name);
+          const actLayer = classifySportLayer(a.type, a.name, a.description);
           return actLayer === evLayer || evLayer === 'other';
         }) ||
         sameDayActs.find((a) => !(a.id && usedActivityIds.has(a.id))) ||
@@ -324,7 +341,7 @@ export function evaluatePlayerQuests(rawEvents, rawActivities, oldest, newest) {
     .sort((a, b) => String(a.date).localeCompare(String(b.date)))
     .map((ev) => {
       const day = String(ev.date || ev.start_date_local || '').slice(0, 10);
-      const evLayer = ev.layer || classifySportLayer(ev.type, ev.name);
+      const evLayer = classifySportLayer(ev.type, ev.name, ev.description);
       const reward = computeQuestReward(ev);
       return {
         id: ev.id,
@@ -398,7 +415,7 @@ export function buildRaceSnapshot(room, options = {}) {
 
     for (const act of periodActivities) {
       const day = String(act.date || act.start_date_local || '').slice(0, 10);
-      const actLayer = act.layer || classifySportLayer(act.type, act.name);
+      const actLayer = classifySportLayer(act.type, act.name, act.description);
       const load = extractActivityLoad(act);
       const hours = extractActivityHours(act);
       const km = extractActivityKm(act);
@@ -502,14 +519,14 @@ export function buildRaceSnapshot(room, options = {}) {
 
     // Recent workouts in current layer
     const recentWorkouts = periodActivities
-      .filter((a) => layer === 'all' || (a.layer || classifySportLayer(a.type, a.name)) === layer)
+      .filter((a) => layer === 'all' || classifySportLayer(a.type, a.name, a.description) === layer)
       .sort((a, b) => String(b.date || b.start_date_local).localeCompare(String(a.date || a.start_date_local)))
       .slice(0, 6)
       .map((a) => ({
         date: String(a.date || a.start_date_local || '').slice(0, 10),
         name: a.name || a.type || 'Trénink',
         type: a.type || 'Workout',
-        layer: a.layer || classifySportLayer(a.type, a.name),
+        layer: classifySportLayer(a.type, a.name, a.description),
         load: Math.round(extractActivityLoad(a)),
         hours: Math.round(extractActivityHours(a) * 100) / 100,
         km: Math.round(extractActivityKm(a) * 10) / 10,
