@@ -42,6 +42,7 @@ const state = {
   overtakeTimer: null,
   joinMode: 'api',
   joinColor: COLOR_OPTIONS[0],
+  revealedDecisions: new Set(),
 };
 
 function getInitialRoomCode() {
@@ -124,6 +125,9 @@ const els = {
   questsBoard: document.getElementById('questsBoard'),
   planFilterBtns: document.querySelectorAll('#planFilterGroup .seg-btn'),
   jumpToAllLayerBtn: document.getElementById('jumpToAllLayerBtn'),
+  decisionsSection: document.getElementById('decisionsSection'),
+  decisionsList: document.getElementById('decisionsList'),
+  decisionsCountTag: document.getElementById('decisionsCountTag'),
   // Drawer
   playerDrawerBackdrop: document.getElementById('playerDrawerBackdrop'),
   drawerCapNumber: document.getElementById('drawerCapNumber'),
@@ -217,6 +221,7 @@ async function loadRaceSnapshot({ keepFrame = false } = {}) {
 
     renderHeaderAndTotals();
     renderOvertakeFeed();
+    renderDecisions();
     renderTeamPlan();
     renderQuestsBoard();
     renderCurrentFrame();
@@ -380,6 +385,237 @@ function renderOvertakeFeed() {
       `;
     })
     .join('');
+}
+
+function getActivePlayerForDecisions() {
+  const standings = state.snapshot?.standings || [];
+  // Prefer player connected by this browser (saved playerToken)
+  for (const p of standings) {
+    const token = getSavedPlayerToken(state.roomCode, p.id);
+    if (token) {
+      return { player: p, token };
+    }
+  }
+  // In DEMO-POLO allow testing directly as first demo player
+  if (state.snapshot?.room?.isDemo && standings.length > 0) {
+    const demoPlayer = standings.find((p) => p.isDemo) || standings[0];
+    return { player: demoPlayer, token: '' };
+  }
+  return null;
+}
+
+function renderDecisions() {
+  const snap = state.snapshot;
+  if (!snap || !els.decisionsSection || !els.decisionsList) return;
+
+  const decisions = snap.decisions || [];
+  const count = decisions.length;
+  els.decisionsCountTag.textContent =
+    count === 1 ? '1 situace' : count >= 2 && count <= 4 ? `${count} situace` : `${count} situací`;
+
+  if (count === 0) {
+    els.decisionsList.innerHTML =
+      '<p class="field-hint">Zatím žádné aktivity typu „Rozhodování“ v kalendáři. Přidej situaci v Intervals.icu s názvem začínajícím na „Rozhodování“ a klikni na Synchronizovat.</p>';
+    return;
+  }
+
+  const activeCtx = getActivePlayerForDecisions();
+  const activePlayer = activeCtx?.player || null;
+
+  els.decisionsList.innerHTML = decisions
+    .map((dec) => {
+      const myAnswer = activePlayer
+        ? dec.answers.find((a) => a.playerId === activePlayer.id) || null
+        : null;
+      const isRevealed = Boolean(myAnswer) || state.revealedDecisions.has(dec.key);
+      const abTotal = dec.votesA + dec.votesB;
+      const pctA = abTotal > 0 ? Math.round((dec.votesA / abTotal) * 100) : 0;
+      const pctB = abTotal > 0 ? 100 - pctA : 0;
+
+      const statusBadge = myAnswer
+        ? `<span class="quest-reward-pill is-done">✓ Odpovězeno (${escapeHtml(myAnswer.choice)})</span>`
+        : '<span class="quest-reward-pill">Quest +15 TSS</span>';
+
+      const descHtml = dec.description
+        ? `<p class="decision-desc">${escapeHtml(dec.description)}</p>`
+        : '<p class="field-hint">Bez popisu situace v Intervals.icu.</p>';
+
+      let formHtml = '';
+      if (!activePlayer) {
+        formHtml =
+          '<p class="field-hint">Pro odeslání odpovědi se nejdřív připoj přes tlačítko <strong>+ Připojit se přes API</strong> nahoře.</p>';
+      } else {
+        const selectedChoice = myAnswer?.choice === 'B' ? 'B' : myAnswer?.choice === 'A' ? 'A' : '';
+        const canSyncApi = activePlayer.source === 'api' && !activePlayer.isDemo;
+        const syncCheckboxHtml = canSyncApi
+          ? `<label class="sync-checkbox">
+               <input type="checkbox" name="syncToIntervals" checked />
+               <span>Zapsat i jako Mark done do Intervals.icu</span>
+             </label>`
+          : `<span class="field-hint">Odpovídáš jako <strong>${escapeHtml(activePlayer.name)}</strong>${activePlayer.isDemo ? ' (Demo)' : ''}</span>`;
+
+        formHtml = `
+          <form class="decision-form" data-decision-key="${escapeHtml(dec.key)}">
+            <input type="hidden" name="choice" value="${escapeHtml(selectedChoice)}" />
+            <div class="choice-row">
+              <button type="button" class="choice-btn ${selectedChoice === 'A' ? 'is-selected' : ''}" data-choice="A">
+                Možnost A
+              </button>
+              <button type="button" class="choice-btn ${selectedChoice === 'B' ? 'is-selected' : ''}" data-choice="B">
+                Možnost B
+              </button>
+            </div>
+            <textarea
+              class="decision-textarea"
+              name="reason"
+              placeholder="Proč je tahle varianta lepší? Napiš své zdůvodnění…"
+              maxlength="1200"
+              required
+            >${escapeHtml(myAnswer?.reason || '')}</textarea>
+            <div class="decision-form-foot">
+              ${syncCheckboxHtml}
+              <button type="submit" class="btn btn-primary btn-sm">
+                ${myAnswer ? 'Upravit odpověď' : 'Odeslat odpověď'}
+              </button>
+            </div>
+          </form>
+        `;
+      }
+
+      const answersListHtml = isRevealed
+        ? dec.answers.length > 0
+          ? `<ul class="decision-answers-list">
+              ${dec.answers
+                .map((a) => {
+                  const pillCls = a.choice === 'A' ? 'choice-A' : a.choice === 'B' ? 'choice-B' : 'choice-other';
+                  const syncTag = a.syncedToIntervals ? ' · Intervals ✓' : '';
+                  return `
+                    <li class="decision-answer-item">
+                      <div class="decision-answer-head">
+                        <span><strong>${escapeHtml(a.playerName)}</strong><span class="field-hint">${syncTag}</span></span>
+                        <span class="choice-pill ${pillCls}">Volba ${escapeHtml(a.choice)}</span>
+                      </div>
+                      <div class="decision-answer-reason">${escapeHtml(a.reason)}</div>
+                    </li>
+                  `;
+                })
+                .join('')}
+            </ul>`
+          : '<p class="field-hint">Zatím nikdo neodpověděl – buď první!</p>'
+        : dec.totalVotes > 0
+          ? `<button type="button" class="btn btn-ghost btn-sm reveal-answers-btn" data-decision-key="${escapeHtml(dec.key)}">
+               Zobrazit odpovědi týmu (${dec.totalVotes})
+             </button>`
+          : '<p class="field-hint">Zatím bez odpovědí týmu.</p>';
+
+      return `
+        <article class="decision-card ${myAnswer ? 'is-answered' : ''}">
+          <div class="decision-head">
+            <div>
+              <h3 class="decision-title">${escapeHtml(dec.name)}</h3>
+              <div class="decision-date">${formatFullDate(dec.date)} · ${dec.totalVotes} odpovědí</div>
+            </div>
+            ${statusBadge}
+          </div>
+          ${descHtml}
+          ${formHtml}
+          <div class="decision-poll">
+            <div class="poll-labels">
+              <span>Možnost A: ${pctA} % (${dec.votesA})</span>
+              <span>Možnost B: ${pctB} % (${dec.votesB})</span>
+            </div>
+            <div class="poll-bar">
+              <div class="poll-bar-a" style="width: ${pctA}%"></div>
+              <div class="poll-bar-b" style="width: ${pctB}%"></div>
+            </div>
+            ${answersListHtml}
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  // Bind choice buttons
+  els.decisionsList.querySelectorAll('.decision-form').forEach((form) => {
+    const choiceInput = form.querySelector('input[name="choice"]');
+    form.querySelectorAll('.choice-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        choiceInput.value = btn.dataset.choice;
+        form.querySelectorAll('.choice-btn').forEach((b) => b.classList.toggle('is-selected', b === btn));
+      });
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!activePlayer) return;
+      const decisionKey = form.dataset.decisionKey;
+      const dec = decisions.find((d) => d.key === decisionKey);
+      const choice = choiceInput.value;
+      const reason = form.querySelector('textarea[name="reason"]').value.trim();
+      const syncBox = form.querySelector('input[name="syncToIntervals"]');
+      const syncToIntervals = syncBox ? syncBox.checked : false;
+
+      if (choice !== 'A' && choice !== 'B') {
+        showToast('Vyber prosím Možnost A nebo Možnost B.');
+        return;
+      }
+      if (!reason) {
+        showToast('Napiš prosím krátké zdůvodnění své volby.');
+        return;
+      }
+
+      const submitBtn = form.querySelector('button[type="submit"]');
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Odesílám…';
+
+      try {
+        const playerEvent = dec?.playerEvents?.[activePlayer.id] || {
+          date: dec?.date,
+          name: dec?.name,
+          type: dec?.type || 'Other',
+          moving_time: dec?.moving_time || 900,
+        };
+        const res = await apiFetch(
+          `/api/rooms/${encodeURIComponent(state.roomCode)}/decisions/answer`,
+          {
+            method: 'POST',
+            headers: activeCtx?.token ? { 'x-player-token': activeCtx.token } : {},
+            body: JSON.stringify({
+              decisionKey,
+              playerId: activePlayer.id,
+              choice,
+              reason,
+              syncToIntervals,
+              eventMeta: playerEvent,
+            }),
+          }
+        );
+
+        state.revealedDecisions.add(decisionKey);
+        await loadRaceSnapshot({ keepFrame: false });
+
+        if (res.syncedToIntervals) {
+          showToast(`Odpověď (${choice}) uložena a zapsána jako splněná do Intervals.icu!`);
+        } else if (res.intervalsSyncError) {
+          showToast(`Odpověď uložena v Aréně. Intervals.icu: ${res.intervalsSyncError}`);
+        } else {
+          showToast(`Odpověď (${choice}) uložena!`);
+        }
+      } catch (err) {
+        showToast(err.message);
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Odeslat odpověď';
+      }
+    });
+  });
+
+  // Bind reveal buttons
+  els.decisionsList.querySelectorAll('.reveal-answers-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.revealedDecisions.add(btn.dataset.decisionKey);
+      renderDecisions();
+    });
+  });
 }
 
 function formatPlanDayHeading(isoDate, todayIso) {

@@ -278,6 +278,41 @@ export function createDemoRoom(referenceDate = new Date()) {
       }
     }
 
+    // Add 2 canoe polo 'Rozhodování' tactical A/B scenarios
+    const dToday = formatIsoDate(end);
+    const dPrev = new Date(end);
+    dPrev.setDate(dPrev.getDate() - 2);
+    const dPrevStr = formatIsoDate(dPrev);
+
+    events.push(
+      {
+        id: `ev-dec1-${spec.id}`,
+        date: dToday,
+        category: 'WORKOUT',
+        type: 'Other',
+        name: 'Rozhodování #1: Rychlý protiútok 2 na 1',
+        description:
+          'Získal jsi míč na půlce hřiště a jedeš s křídlem v přečíslení 2 na 1 proti jednomu obránci před bránou.\n\nA) Zrychlit středem přímo na obránce, navázat ho na sebe a v poslední chvíli nahrát volnému křídlu na zadní tyč.\nB) Okamžitě vystřelit z 6 metrů dřív, než se vrátí brankář pod bránu.',
+        layer: 'other',
+        moving_time: 900,
+        icu_training_load: 15,
+        paired_activity_id: null,
+      },
+      {
+        id: `ev-dec2-${spec.id}`,
+        date: dPrevStr,
+        category: 'WORKOUT',
+        type: 'Other',
+        name: 'Rozhodování #2: Presink při ztrátě míče v rohu',
+        description:
+          'Tvůj spoluhráč ztratil míč v útočném rohu soupeře, zbývá 40 sekund do konce zápasu a vedeme o 1 gól.\n\nA) Okamžitě zatlačit soupeře v rohu ve dvou a zkusit míč vybojovat zpět.\nB) Jeden hráč zdrží rozehrávku, zbytek okamžitě couvá do kompaktní zóny před vlastní bránu.',
+        layer: 'other',
+        moving_time: 900,
+        icu_training_load: 15,
+        paired_activity_id: null,
+      }
+    );
+
     return {
       id: spec.id,
       name: spec.name,
@@ -297,11 +332,49 @@ export function createDemoRoom(referenceDate = new Date()) {
     };
   });
 
+  const dToday = formatIsoDate(end);
+  const dPrev = new Date(end);
+  dPrev.setDate(dPrev.getDate() - 2);
+  const dPrevStr = formatIsoDate(dPrev);
+
+  const key1 = `${dToday}:rozhodovani-1-rychly-protiutok-2-na-1`;
+  const key2 = `${dPrevStr}:rozhodovani-2-presink-pri-ztrate-mice-v-rohu`;
+
   return {
     code: 'DEMO-POLO',
     name: 'Kanoepolo Squad Praha (Demo)',
     createdAt: new Date().toISOString(),
     isDemo: true,
     players,
+    decisionAnswers: {
+      [key1]: {
+        'demo-tereza': {
+          choice: 'A',
+          reason: 'Navázání obránce otevře křídlu skoro prázdnou bránu s mnohem vyšší úspěšností než střela z dálky.',
+          answeredAt: new Date(end.getTime() - 3600_000 * 3).toISOString(),
+          syncedToIntervals: true,
+        },
+        'demo-ondrej': {
+          choice: 'B',
+          reason: 'Pokud brankář ještě není pod bránou, rychlá střela pod břevno je jistější než riskovat pokaženou přihrávku.',
+          answeredAt: new Date(end.getTime() - 3600_000 * 2).toISOString(),
+          syncedToIntervals: true,
+        },
+      },
+      [key2]: {
+        'demo-jakub': {
+          choice: 'B',
+          reason: '40 s do konce při vedení o gól nesmíme propadnout do brejku – jeden zdrží, zbytek zpevní zónu.',
+          answeredAt: new Date(end.getTime() - 86400_000).toISOString(),
+          syncedToIntervals: true,
+        },
+        'demo-klara': {
+          choice: 'B',
+          reason: 'Souhlasím s B, hlavní je nedostat rychlý vyrovnávací gól z přečíslení.',
+          answeredAt: new Date(end.getTime() - 80000_000).toISOString(),
+          syncedToIntervals: true,
+        },
+      },
+    },
   };
 }

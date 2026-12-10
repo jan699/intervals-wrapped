@@ -49,7 +49,7 @@ export function normalizeActivityRecord(raw) {
   const date = String(raw.start_date_local || raw.start_date || raw.date || '').slice(0, 10);
   const type = String(raw.type || 'Workout').trim();
   const name = String(raw.name || type).trim();
-  const description = String(raw.description || '').trim().slice(0, 240);
+  const description = String(raw.description || '').trim().slice(0, 2000);
   return {
     id: String(raw.id || `${date}-${type}-${Math.random().toString(36).slice(2, 7)}`),
     date,
@@ -67,8 +67,17 @@ export function normalizeActivityRecord(raw) {
 const QUEST_CATEGORIES = new Set(['WORKOUT', 'RACE_A', 'RACE_B', 'RACE_C', 'TARGET']);
 const IGNORED_EVENT_CATEGORIES = new Set(['SICK', 'INJURED', 'HOLIDAY', 'SET_EFTP', 'SEASON_START']);
 
+function isDecisionName(name) {
+  const norm = String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return /rozhodov/.test(norm);
+}
+
 export function isTrackableCalendarEvent(raw) {
   if (!raw) return false;
+  if (isDecisionName(raw.name)) return true;
   const cat = String(raw.category || '').toUpperCase();
   if (IGNORED_EVENT_CATEGORIES.has(cat)) return false;
   if (QUEST_CATEGORIES.has(cat)) return true;
@@ -87,7 +96,7 @@ export function normalizeEventRecord(raw) {
   const category = String(raw.category || 'WORKOUT').toUpperCase();
   const type = String(raw.type || 'Workout').trim();
   const name = String(raw.name || type || 'Plánovaný trénink').trim();
-  const description = String(raw.description || '').trim().slice(0, 240);
+  const description = String(raw.description || '').trim().slice(0, 4000);
   return {
     id: String(raw.id || `ev-${date}-${type}-${Math.random().toString(36).slice(2, 7)}`),
     date,
@@ -100,6 +109,74 @@ export function normalizeEventRecord(raw) {
     icu_training_load: Number(raw.icu_training_load ?? raw.load ?? 0) || 0,
     paired_activity_id: raw.paired_activity_id ? String(raw.paired_activity_id) : null,
   };
+}
+
+/**
+ * Marks a 'Rozhodování' tactical situation as completed in Intervals.icu by creating
+ * a manual activity with the player's A/B choice and reasoning in the description.
+ */
+export async function markDecisionDoneInIntervals({ athleteId, apiKey, event, choice, reason }) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) {
+    throw new Error('Chybí Intervals.icu API klíč pro zápis odpovědi.');
+  }
+  const cleanId = String(athleteId || '').trim() || '0';
+  const authHeader = buildAuthHeader(cleanKey);
+
+  const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(event?.date || ''))
+    ? String(event.date)
+    : formatIsoDate(new Date());
+
+  const noteLines = [
+    `Volba: ${choice}`,
+    reason ? `Zdůvodnění: ${reason}` : '',
+    '',
+    'Odesláno přes Intervals Arena',
+  ].filter((line, idx, arr) => line !== '' || (idx > 0 && idx < arr.length - 1));
+
+  const payload = {
+    name: event?.name || 'Rozhodování',
+    type: event?.type || 'Other',
+    start_date_local: `${dateStr}T12:00:00`,
+    moving_time: Number(event?.moving_time) > 0 ? Number(event.moving_time) : 900,
+    description: noteLines.join('\n'),
+  };
+
+  if (event?.id && /^\d+$/.test(String(event.id))) {
+    payload.paired_event_id = Number(event.id);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(
+      `${INTERVALS_BASE}/athlete/${encodeURIComponent(cleanId)}/activities`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'IntervalsArena/1.0',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      }
+    );
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Intervals.icu zápis selhal (HTTP ${res.status}): ${text.slice(0, 160)}`);
+    }
+
+    const created = await res.json().catch(() => null);
+    return {
+      activityId: created?.id ? String(created.id) : null,
+      date: dateStr,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

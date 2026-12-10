@@ -1099,6 +1099,233 @@ body {
   background: var(--border-subtle);
 }
 
+/* Kanoepolo Rozhodování (A vs B) */
+.decisions-grid {
+  padding: 16px 18px 20px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 16px;
+}
+
+.decision-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+}
+
+.decision-card.is-answered {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.decision-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.decision-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.decision-date {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.decision-desc {
+  margin: 0;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: rgba(8, 17, 27, 0.55);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.decision-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.choice-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.choice-btn {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: #0a1521;
+  color: var(--text-secondary);
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.choice-btn:hover {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+.choice-btn.is-selected[data-choice='A'] {
+  background: rgba(14, 165, 233, 0.22);
+  border-color: #0ea5e9;
+  color: #e0f2fe;
+}
+
+.choice-btn.is-selected[data-choice='B'] {
+  background: rgba(255, 90, 54, 0.22);
+  border-color: #ff5a36;
+  color: #ffedd5;
+}
+
+.decision-textarea {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: #0a1521;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.decision-textarea:focus {
+  outline: none;
+  border-color: var(--accent-active);
+}
+
+.decision-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sync-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.sync-checkbox input {
+  accent-color: #10b981;
+}
+
+.decision-poll {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.poll-labels {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.poll-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  display: flex;
+}
+
+.poll-bar-a {
+  background: #0ea5e9;
+  height: 100%;
+}
+
+.poll-bar-b {
+  background: #ff5a36;
+  height: 100%;
+}
+
+.decision-answers-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.decision-answer-item {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(8, 17, 27, 0.45);
+  font-size: 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.decision-answer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.choice-pill {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.choice-pill.choice-A {
+  background: rgba(14, 165, 233, 0.22);
+  color: #bae6fd;
+}
+
+.choice-pill.choice-B {
+  background: rgba(255, 90, 54, 0.22);
+  color: #fed7aa;
+}
+
+.choice-pill.choice-other {
+  background: rgba(16, 185, 129, 0.22);
+  color: #a7f3d0;
+}
+
+.decision-answer-reason {
+  color: var(--text-secondary);
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
 /* Team Plan & Training Quests */
 .quests-grid {
   display: grid;

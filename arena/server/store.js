@@ -111,16 +111,18 @@ export class ArenaStore {
       return;
     }
 
-    // Upgrade legacy DEMO-POLO demo players that were saved before calendar events existed
-    const needsEvents =
-      Array.isArray(existing.players) &&
-      existing.players.some((p) => p.isDemo && (!Array.isArray(p.events) || p.events.length === 0));
-    if (needsEvents) {
+    // Upgrade legacy DEMO-POLO demo players that were saved before calendar events / decisions existed
+    const needsUpgrade =
+      (Array.isArray(existing.players) &&
+        existing.players.some((p) => p.isDemo && (!Array.isArray(p.events) || p.events.length === 0))) ||
+      !existing.decisionAnswers;
+    if (needsUpgrade) {
       const fresh = createDemoRoom();
       const freshById = new Map(fresh.players.map((p) => [p.id, p]));
       existing.players = existing.players.map((p) =>
         p.isDemo && freshById.has(p.id) ? freshById.get(p.id) : p
       );
+      existing.decisionAnswers = existing.decisionAnswers || fresh.decisionAnswers;
       this.save({ skipRemote });
     }
   }
@@ -277,5 +279,72 @@ export class ArenaStore {
     room.players.splice(idx, 1);
     this.save();
     return true;
+  }
+
+  saveDecisionAnswer(
+    roomCode,
+    { decisionKey, playerId, playerToken, choice, reason, syncedToIntervals = false, eventMeta = null, createdActivityId = null }
+  ) {
+    const room = this.getRoom(roomCode);
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) throw new Error('Hráč nebyl nalezen.');
+
+    if (!player.isDemo && (!player.playerToken || player.playerToken !== playerToken)) {
+      throw new Error('Nemáš oprávnění odpovídat za tohoto hráče.');
+    }
+
+    const cleanChoice = String(choice || '').trim().toUpperCase();
+    if (cleanChoice !== 'A' && cleanChoice !== 'B') {
+      throw new Error('Zvol prosím možnost A nebo B.');
+    }
+
+    const cleanReason = String(reason || '').trim().slice(0, 1200);
+    if (!cleanReason) {
+      throw new Error('Napiš prosím krátké zdůvodnění své volby.');
+    }
+
+    if (!room.decisionAnswers || typeof room.decisionAnswers !== 'object') {
+      room.decisionAnswers = {};
+    }
+    if (!room.decisionAnswers[decisionKey]) {
+      room.decisionAnswers[decisionKey] = {};
+    }
+
+    const record = {
+      choice: cleanChoice,
+      reason: cleanReason,
+      answeredAt: new Date().toISOString(),
+      syncedToIntervals: Boolean(syncedToIntervals),
+    };
+    room.decisionAnswers[decisionKey][player.id] = record;
+
+    // Also record a local completed activity so the quest bonus applies immediately
+    if (eventMeta && eventMeta.date && eventMeta.name) {
+      const actId = createdActivityId || `dec-${decisionKey}-${player.id}`;
+      const existingAct = (player.activities || []).find(
+        (a) => a.id === actId || (a.date === eventMeta.date && a.name === eventMeta.name)
+      );
+      if (!existingAct) {
+        player.activities = player.activities || [];
+        player.activities.push({
+          id: actId,
+          date: eventMeta.date,
+          type: eventMeta.type || 'Other',
+          name: eventMeta.name,
+          description: `Volba: ${cleanChoice}\nZdůvodnění: ${cleanReason}`,
+          layer: 'other',
+          moving_time: Number(eventMeta.moving_time) > 0 ? Number(eventMeta.moving_time) : 900,
+          distance: 0,
+          icu_training_load: 15,
+          average_heartrate: 0,
+        });
+      } else {
+        existingAct.description = `Volba: ${cleanChoice}\nZdůvodnění: ${cleanReason}`;
+      }
+    }
+
+    this.save();
+    return record;
   }
 }
