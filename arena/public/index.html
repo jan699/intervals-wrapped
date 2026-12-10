@@ -3,18 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#08111b" />
+    <meta name="theme-color" content="#f4f5f7" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Intervals Arena – Online závod kanoepolistů &amp; multisport</title>
     <meta
       name="description"
-      content="Online tréninková závodní hra propojená s Intervals.icu API. Sleduj v reálném čase, jak se tvůj tým předjíždí na kajaku, kole i v posilovně."
+      content="Online tréninková závodní hra propojená s Intervals.icu API. Sleduj v reálném čase, jak se tvůj tým předjíždí na kajaku, kole, v posilovně i v běhu."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Barlow:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Silkscreen:wght@400;700&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/styles/main.css" />
@@ -28,12 +28,13 @@
             <svg viewBox="0 0 36 36" fill="none">
               <path
                 d="M4 19C10 13 26 13 32 19C26 25 10 25 4 19Z"
-                fill="#0EA5E9"
-                stroke="#E0F2FE"
-                stroke-width="1.6"
+                fill="currentColor"
+                fill-opacity="0.14"
+                stroke="currentColor"
+                stroke-width="2"
               />
-              <circle cx="18" cy="19" r="3.6" fill="#0B1622" stroke="#E0F2FE" stroke-width="1.5" />
-              <path d="M12 8L24 30" stroke="#FF5A36" stroke-width="2.4" stroke-linecap="round" />
+              <circle cx="18" cy="19" r="3.4" fill="currentColor" />
+              <path d="M12 8L24 30" stroke="#EA580C" stroke-width="2.4" stroke-linecap="round" />
             </svg>
           </div>
           <div>
@@ -75,8 +76,14 @@
               aria-expanded="false"
               title="Menu místnosti a profilu"
             >
-              <span id="headerMenuLabel">☰ Menu</span>
-              <span class="menu-caret" aria-hidden="true">▾</span>
+              <svg class="ui-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="10" cy="6.5" r="3" stroke="currentColor" stroke-width="1.7" />
+                <path d="M4.5 16.5c.8-2.8 2.9-4.2 5.5-4.2s4.7 1.4 5.5 4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+              </svg>
+              <span id="headerMenuLabel">Menu</span>
+              <svg class="ui-icon-sm menu-caret" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4.5 6.5L8 10l3.5-3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
             </button>
             <div class="header-menu-dropdown" id="headerMenuDropdown" role="menu" hidden>
               <button
@@ -86,7 +93,12 @@
                 role="menuitem"
                 hidden
               >
-                <span class="menu-item-icon">👤</span>
+                <span class="menu-item-icon" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                    <circle cx="10" cy="6.5" r="3" stroke="currentColor" stroke-width="1.7" />
+                    <path d="M4.5 16.5c.8-2.8 2.9-4.2 5.5-4.2s4.7 1.4 5.5 4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                  </svg>
+                </span>
                 <span class="menu-item-text">
                   <strong id="deviceIdentityLabel">Kdo jsi?</strong>
                   <small>Změnit hráče pro toto zařízení</small>
@@ -100,7 +112,11 @@
                 role="menuitem"
                 hidden
               >
-                <span class="menu-item-icon">👑</span>
+                <span class="menu-item-icon" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                    <path d="M10 3l5.5 2.4v4.3c0 3.6-2.3 6.2-5.5 7.3-3.2-1.1-5.5-3.7-5.5-7.3V5.4L10 3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+                  </svg>
+                </span>
                 <span class="menu-item-text">
                   <strong>Správce místnosti</strong>
                   <small>Přidat / smazat hráče a místnost</small>
@@ -113,7 +129,11 @@
                 id="copyInviteBtn"
                 role="menuitem"
               >
-                <span class="menu-item-icon">📤</span>
+                <span class="menu-item-icon" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                    <path d="M8.5 11.5l3-3m-4.8-.7l-1.5 1.5a3 3 0 104.2 4.2l1.5-1.5m.4-5.4l1.5-1.5a3 3 0 114.2 4.2l-1.5 1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                  </svg>
+                </span>
                 <span class="menu-item-text">
                   <strong>Pozvat tým &amp; návod</strong>
                   <small>Odkaz do místnosti, Follow i API</small>
@@ -126,7 +146,11 @@
                 id="openJoinBtn"
                 role="menuitem"
               >
-                <span class="menu-item-icon">🔌</span>
+                <span class="menu-item-icon" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                    <path d="M12.5 7.5a3.5 3.5 0 11-5 3.16L4 14.2V16h2v-1.5h1.5V13h1.34l1.06-1.06" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </span>
                 <span class="menu-item-text">
                   <strong>Připojit vlastní API / CSV</strong>
                   <small>Pro osobní účet nebo data ze Stravy</small>
@@ -147,7 +171,9 @@
           data-main-tab="race"
           id="mainTab-race"
         >
-          <span class="main-nav-icon" aria-hidden="true">🏁</span>
+          <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M4 17V4m0 1h10l-2.2 3.5L14 12H4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
           <span>Závod</span>
         </button>
         <button
@@ -158,7 +184,10 @@
           data-main-tab="decisions"
           id="mainTab-decisions"
         >
-          <span class="main-nav-icon" aria-hidden="true">🧠</span>
+          <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M4 5.5A2.5 2.5 0 016.5 3h7A2.5 2.5 0 0116 5.5v6a2.5 2.5 0 01-2.5 2.5H9l-3.5 3v-3H6.5A2.5 2.5 0 014 11.5v-6z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" />
+            <path d="M7.5 8.5h5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+          </svg>
           <span>Rozhodování</span>
           <span class="nav-badge" id="navDecisionsBadge" hidden>0</span>
         </button>
@@ -170,7 +199,10 @@
           data-main-tab="plan"
           id="mainTab-plan"
         >
-          <span class="main-nav-icon" aria-hidden="true">📅</span>
+          <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="3.5" y="4.5" width="13" height="12" rx="2" stroke="currentColor" stroke-width="1.75" />
+            <path d="M7 2.8v3M13 2.8v3M3.5 8.5h13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+          </svg>
           <span>Plán &amp; Questy</span>
         </button>
       </nav>
@@ -188,7 +220,7 @@
               data-layer="all"
               id="layerTab-all"
             >
-              <span class="layer-swatch" style="--swatch: #10B981"></span>
+              <span class="layer-swatch" style="--swatch: #15803D"></span>
               <span>Celkový závod</span>
             </button>
             <button
@@ -199,7 +231,7 @@
               data-layer="water"
               id="layerTab-water"
             >
-              <span class="layer-swatch" style="--swatch: #0EA5E9"></span>
+              <span class="layer-swatch" style="--swatch: #0284C7"></span>
               <span>Kanoepolo &amp; Kajak</span>
             </button>
             <button
@@ -210,7 +242,7 @@
               data-layer="cycling"
               id="layerTab-cycling"
             >
-              <span class="layer-swatch" style="--swatch: #FF5A36"></span>
+              <span class="layer-swatch" style="--swatch: #EA580C"></span>
               <span>Cyklistika</span>
             </button>
             <button
@@ -221,7 +253,7 @@
               data-layer="strength"
               id="layerTab-strength"
             >
-              <span class="layer-swatch" style="--swatch: #F59E0B"></span>
+              <span class="layer-swatch" style="--swatch: #B45309"></span>
               <span>Síla &amp; Posilovna</span>
             </button>
             <button
@@ -232,7 +264,7 @@
               data-layer="running"
               id="layerTab-running"
             >
-              <span class="layer-swatch" style="--swatch: #A855F7"></span>
+              <span class="layer-swatch" style="--swatch: #C83E2B"></span>
               <span>Běh</span>
             </button>
           </div>
@@ -650,7 +682,7 @@
             Jen prohlížím (vyberu později)
           </button>
           <button type="button" class="btn btn-ghost btn-sm" id="openAdminFromIdentityBtn" hidden>
-            👑 Jsem správce místnosti
+            Jsem správce místnosti
           </button>
         </div>
       </div>
@@ -661,7 +693,7 @@
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
         <div class="modal-head">
           <div>
-            <h2 id="adminModalTitle">👑 Správa místnosti</h2>
+            <h2 id="adminModalTitle">Správa místnosti</h2>
             <p class="modal-sub" id="adminModalSub">
               Jako správce můžeš přidávat a trvale mazat hráče na webu. V Intervals.icu se nic nemaže ani nemění.
             </p>
