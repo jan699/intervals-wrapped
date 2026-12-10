@@ -225,6 +225,40 @@
         </aside>
       </main>
 
+      <!-- Team Plan & Training Quests Section -->
+      <section class="quests-grid" aria-label="Plán týmu a tréninkové questy">
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Nadcházející plán týmu</h2>
+              <p class="panel-sub">Naplánované tréninky a závody z Intervals.icu kalendáře (příštích 10 dní)</p>
+            </div>
+            <div class="segmented segmented-sm" role="group" aria-label="Filtr plánu" id="planFilterGroup">
+              <button type="button" class="seg-btn is-active" data-plan-layer="all">Vše</button>
+              <button type="button" class="seg-btn" data-plan-layer="water">Voda</button>
+              <button type="button" class="seg-btn" data-plan-layer="cycling">Kolo</button>
+              <button type="button" class="seg-btn" data-plan-layer="strength">Síla</button>
+            </div>
+          </div>
+          <div class="team-plan-body" id="teamPlanList"></div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Tréninkové Questy</h2>
+              <p class="panel-sub">
+                Splněný plánovaný trénink přidává <strong>+15 až +45 TSS</strong> (závod <strong>+50 TSS</strong>) v Celkovém závodě.
+              </p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="jumpToAllLayerBtn">
+              Zobrazit Celkový závod
+            </button>
+          </div>
+          <div class="quests-board-body" id="questsBoard"></div>
+        </div>
+      </section>
+
       <!-- Footer -->
       <footer class="app-footer">
         <span class="footer-credit">Intervals Arena · <strong>by Suk</strong></span>

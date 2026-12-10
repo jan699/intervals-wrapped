@@ -32,6 +32,7 @@ const state = {
   layer: 'water',
   metric: 'load',
   period: '30d',
+  planLayer: 'all',
   snapshot: null,
   selectedPlayerId: null,
   frameIndex: 0,
@@ -119,6 +120,10 @@ const els = {
   playerCountTag: document.getElementById('playerCountTag'),
   standingsList: document.getElementById('standingsList'),
   overtakeList: document.getElementById('overtakeList'),
+  teamPlanList: document.getElementById('teamPlanList'),
+  questsBoard: document.getElementById('questsBoard'),
+  planFilterBtns: document.querySelectorAll('#planFilterGroup .seg-btn'),
+  jumpToAllLayerBtn: document.getElementById('jumpToAllLayerBtn'),
   // Drawer
   playerDrawerBackdrop: document.getElementById('playerDrawerBackdrop'),
   drawerCapNumber: document.getElementById('drawerCapNumber'),
@@ -212,6 +217,8 @@ async function loadRaceSnapshot({ keepFrame = false } = {}) {
 
     renderHeaderAndTotals();
     renderOvertakeFeed();
+    renderTeamPlan();
+    renderQuestsBoard();
     renderCurrentFrame();
   } catch (err) {
     if (state.roomCode !== 'DEMO-POLO') {
@@ -230,7 +237,10 @@ function renderHeaderAndTotals() {
   els.roomTitle.textContent = `${snap.room.name} · ${snap.config.periodLabel}`;
   els.roomCodeDisplay.textContent = snap.room.code;
   els.arenaLayerTitle.textContent = `${snap.config.layerMeta.label} – Živý závod`;
-  els.arenaLayerDesc.textContent = snap.config.layerMeta.description;
+  els.arenaLayerDesc.textContent =
+    state.layer === 'all'
+      ? `${snap.config.layerMeta.description} + bonus za splněné plánované questy!`
+      : snap.config.layerMeta.description;
 
   els.teamLoadVal.textContent = `${Math.round(snap.teamTotals.load)} TSS`;
   els.teamTimeVal.textContent = `${snap.teamTotals.time} h`;
@@ -318,6 +328,11 @@ function renderStandingsList(players) {
       const selectedClass = p.id === state.selectedPlayerId ? 'is-selected' : '';
       const rankClass = rank <= 3 ? `rank-${rank}` : '';
 
+      const questMeta =
+        state.layer === 'all' && p.questStats?.completed > 0
+          ? `<span class="quest-badge-inline">★ +${p.questStats.bonusLoad} TSS</span>`
+          : `<span>Série ${p.streak} d</span>`;
+
       return `
         <li class="standing-row ${selectedClass}" data-player-id="${escapeHtml(p.id)}">
           <span class="rank-badge ${rankClass}">#${rank}</span>
@@ -326,7 +341,7 @@ function renderStandingsList(players) {
             <div class="standing-name">${escapeHtml(p.name)}</div>
             <div class="standing-meta">
               <span>CTL ${p.wellness?.ctl ?? 0}</span>
-              <span>Série ${p.streak} d</span>
+              ${questMeta}
             </div>
           </div>
           <div class="standing-score">
@@ -365,6 +380,136 @@ function renderOvertakeFeed() {
       `;
     })
     .join('');
+}
+
+function formatPlanDayHeading(isoDate, todayIso) {
+  if (isoDate === todayIso) return `Dnes · ${formatShortDate(isoDate)}`;
+  const d = new Date(`${isoDate}T12:00:00`);
+  const t = new Date(`${todayIso}T12:00:00`);
+  const diffDays = Math.round((d - t) / 86400000);
+  if (diffDays === 1) return `Zítra · ${formatShortDate(isoDate)}`;
+  const days = ['Ne', 'Po', 'Út', 'St', 'Čt', 'Pá', 'So'];
+  return `${days[d.getDay()]} · ${formatShortDate(isoDate)}`;
+}
+
+function renderTeamPlan() {
+  const snap = state.snapshot;
+  if (!snap || !els.teamPlanList) return;
+
+  const todayIso = snap.config.newest;
+  const allEvents = snap.teamPlan || [];
+  const filtered =
+    state.planLayer === 'all'
+      ? allEvents
+      : allEvents.filter((ev) => ev.layer === state.planLayer);
+
+  if (filtered.length === 0) {
+    els.teamPlanList.innerHTML =
+      '<p class="field-hint">Zatím žádné naplánované tréninky v kalendáři Intervals.icu pro příštích 10 dní. Přidej si trénink do kalendáře na Intervals.icu a klikni na Synchronizovat.</p>';
+    return;
+  }
+
+  const byDay = new Map();
+  for (const ev of filtered) {
+    if (!byDay.has(ev.date)) byDay.set(ev.date, []);
+    byDay.get(ev.date).push(ev);
+  }
+
+  const layerNames = { water: 'Voda', cycling: 'Kolo', strength: 'Síla', other: 'Ostatní' };
+  const layerColors = { water: '#0EA5E9', cycling: '#FF5A36', strength: '#F59E0B', other: '#94A3B8' };
+
+  els.teamPlanList.innerHTML = [...byDay.entries()]
+    .map(([date, items]) => {
+      const heading = formatPlanDayHeading(date, todayIso);
+      const isToday = date === todayIso;
+      const rowsHtml = items
+        .map((ev) => {
+          const rowClass = ev.completed ? 'is-done' : ev.isRace ? 'is-race' : '';
+          const pillClass = ev.completed ? 'is-done' : ev.isRace ? 'is-race' : '';
+          const pillText = ev.completed
+            ? `✓ Splněno +${ev.rewardLoad} TSS`
+            : ev.isRace
+              ? `ZÁVOD +${ev.rewardLoad} TSS`
+              : `Quest +${ev.rewardLoad} TSS`;
+          const timeText = ev.hours > 0 ? `${ev.hours} h` : 'Plán';
+          const loadText = ev.plannedLoad > 0 ? ` · ~${ev.plannedLoad} TSS` : '';
+
+          return `
+            <div class="plan-event-row ${rowClass}" data-player-id="${escapeHtml(ev.playerId)}">
+              <span class="plan-cap-sm" style="background: ${escapeHtml(ev.color)}">${escapeHtml(ev.capNumber)}</span>
+              <div class="plan-event-main">
+                <div class="plan-event-title">${escapeHtml(ev.name)}</div>
+                <div class="plan-event-meta">
+                  <span>${escapeHtml(ev.playerName)}</span>
+                  <span><span class="layer-dot-inline" style="background: ${layerColors[ev.layer] || '#94A3B8'}"></span> ${layerNames[ev.layer] || 'Sport'}</span>
+                  <span>${timeText}${loadText}</span>
+                </div>
+              </div>
+              <span class="quest-reward-pill ${pillClass}">${pillText}</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="plan-day-group">
+          <div class="plan-day-heading ${isToday ? 'is-today' : ''}">${escapeHtml(heading)}</div>
+          ${rowsHtml}
+        </div>
+      `;
+    })
+    .join('');
+
+  els.teamPlanList.querySelectorAll('.plan-event-row').forEach((row) => {
+    row.addEventListener('click', () => openPlayerDrawer(row.dataset.playerId));
+  });
+}
+
+function renderQuestsBoard() {
+  const snap = state.snapshot;
+  if (!snap || !els.questsBoard) return;
+
+  const players = [...(snap.standings || [])].sort(
+    (a, b) =>
+      (b.questStats?.bonusLoad || 0) - (a.questStats?.bonusLoad || 0) ||
+      (b.questStats?.completed || 0) - (a.questStats?.completed || 0)
+  );
+
+  if (players.length === 0) {
+    els.questsBoard.innerHTML = '<p class="field-hint">Zatím žádní hráči v místnosti.</p>';
+    return;
+  }
+
+  els.questsBoard.innerHTML = players
+    .map((p) => {
+      const qs = p.questStats || { completed: 0, total: 0, completionRate: 0, bonusLoad: 0 };
+      const upcomingCount = (p.upcomingEvents || []).length;
+      const pct = qs.total > 0 ? qs.completionRate : 0;
+
+      return `
+        <div class="quest-player-row" data-player-id="${escapeHtml(p.id)}">
+          <div class="quest-player-head">
+            <div class="quest-player-left">
+              <span class="plan-cap-sm" style="background: ${escapeHtml(p.color)}">${escapeHtml(p.capNumber)}</span>
+              <span class="quest-player-name">${escapeHtml(p.name)}</span>
+            </div>
+            <span class="quest-bonus-val">+${qs.bonusLoad} TSS bonus</span>
+          </div>
+          <div class="quest-progress-track">
+            <div class="quest-progress-fill" style="width: ${pct}%"></div>
+          </div>
+          <div class="quest-sub-meta">
+            <span>Splněno ${qs.completed} / ${qs.total} questů (${pct} %)</span>
+            <span>V plánu: ${upcomingCount}</span>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  els.questsBoard.querySelectorAll('.quest-player-row').forEach((row) => {
+    row.addEventListener('click', () => openPlayerDrawer(row.dataset.playerId));
+  });
 }
 
 // Replay Controls
@@ -460,6 +605,27 @@ function openPlayerDrawer(playerId) {
           .join('')
       : '<li class="overtake-item">Žádné tréninky v této vrstvě za vybrané období.</li>';
 
+  const qs = player.questStats || { completed: 0, total: 0, completionRate: 0, bonusLoad: 0 };
+  const upcomingHtml =
+    (player.upcomingEvents || []).length > 0
+      ? player.upcomingEvents
+          .slice(0, 5)
+          .map(
+            (ev) => `
+          <li class="workout-item">
+            <div>
+              <div class="workout-name">${escapeHtml(ev.name)}</div>
+              <div class="workout-sub">${formatFullDate(ev.date)}${ev.hours > 0 ? ` · ${ev.hours} h` : ''}</div>
+            </div>
+            <span class="quest-reward-pill ${ev.completed ? 'is-done' : ev.isRace ? 'is-race' : ''}">
+              ${ev.completed ? '✓ Splněno' : `+${ev.rewardLoad} TSS`}
+            </span>
+          </li>
+        `
+          )
+          .join('')
+      : '<li class="overtake-item">Žádné naplánované tréninky na příštích 10 dní.</li>';
+
   const stravaNote =
     player.omittedStravaCount > 0
       ? `<p class="field-hint">Pozn.: ${player.omittedStravaCount} aktivit ze Stravy nebylo vráceno přes API (omezení Stravy). Pro kompletní data lze nahrát CSV export.</p>`
@@ -472,18 +638,23 @@ function openPlayerDrawer(playerId) {
         <strong class="kpi-value">${player.wellness?.ctl ?? 0}</strong>
       </div>
       <div class="kpi-box">
-        <span class="kpi-label">Únava (ATL)</span>
-        <strong class="kpi-value">${player.wellness?.atl ?? 0}</strong>
+        <span class="kpi-label">Questy (${qs.completionRate} %)</span>
+        <strong class="kpi-value">${qs.completed}/${qs.total}</strong>
       </div>
       <div class="kpi-box">
-        <span class="kpi-label">Forma (TSB)</span>
-        <strong class="kpi-value">${player.wellness?.tsb ?? 0}</strong>
+        <span class="kpi-label">Quest bonus</span>
+        <strong class="kpi-value" style="color:#6ee7b7">+${qs.bonusLoad} TSS</strong>
       </div>
     </div>
 
     <div>
       <h3>Rozdělení podle vrstev (${escapeHtml(state.snapshot.config.periodLabel)})</h3>
       <div class="layer-breakdown">${layerBarsHtml}</div>
+    </div>
+
+    <div>
+      <h3>Nadcházející plán &amp; Questy</h3>
+      <ul class="workout-list">${upcomingHtml}</ul>
     </div>
 
     <div>
@@ -596,17 +767,34 @@ async function openRoomModal() {
 }
 
 // Event Listeners
+function switchLayer(targetLayer) {
+  state.layer = targetLayer;
+  els.layerTabs.forEach((t) => {
+    const active = t.dataset.layer === targetLayer;
+    t.classList.toggle('is-active', active);
+    t.setAttribute('aria-selected', String(active));
+  });
+  loadRaceSnapshot();
+}
+
 els.layerTabs.forEach((tab) => {
-  tab.addEventListener('click', () => {
-    state.layer = tab.dataset.layer;
-    els.layerTabs.forEach((t) => {
-      const active = t === tab;
-      t.classList.toggle('is-active', active);
-      t.setAttribute('aria-selected', String(active));
-    });
-    loadRaceSnapshot();
+  tab.addEventListener('click', () => switchLayer(tab.dataset.layer));
+});
+
+els.planFilterBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.planLayer = btn.dataset.planLayer;
+    els.planFilterBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+    renderTeamPlan();
   });
 });
+
+if (els.jumpToAllLayerBtn) {
+  els.jumpToAllLayerBtn.addEventListener('click', () => {
+    switchLayer('all');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+}
 
 els.periodBtns.forEach((btn) => {
   btn.addEventListener('click', () => {

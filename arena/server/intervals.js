@@ -62,11 +62,36 @@ export function normalizeActivityRecord(raw) {
   };
 }
 
+const QUEST_CATEGORIES = new Set(['WORKOUT', 'RACE_A', 'RACE_B', 'RACE_C']);
+
+export function normalizeEventRecord(raw) {
+  const date = String(raw.start_date_local || raw.start_date || raw.date || '').slice(0, 10);
+  const category = String(raw.category || 'WORKOUT').toUpperCase();
+  const type = String(raw.type || 'Workout').trim();
+  const name = String(raw.name || type || 'Plánovaný trénink').trim();
+  return {
+    id: String(raw.id || `ev-${date}-${type}-${Math.random().toString(36).slice(2, 7)}`),
+    date,
+    category,
+    type,
+    name,
+    layer: classifySportLayer(type, name),
+    moving_time: Number(raw.moving_time ?? raw.duration ?? 0) || 0,
+    icu_training_load: Number(raw.icu_training_load ?? raw.load ?? 0) || 0,
+    paired_activity_id: raw.paired_activity_id ? String(raw.paired_activity_id) : null,
+  };
+}
+
 /**
- * Fetches athlete profile, recent activities (default 365 days), and wellness (CTL/ATL)
- * directly from Intervals.icu on the server.
+ * Fetches athlete profile, recent activities (default 365 days), wellness (CTL/ATL),
+ * and planned calendar events (past + 14 days ahead) directly from Intervals.icu.
  */
-export async function syncAthleteFromIntervals({ athleteId, apiKey, lookbackDays = 365 }) {
+export async function syncAthleteFromIntervals({
+  athleteId,
+  apiKey,
+  lookbackDays = 365,
+  lookaheadDays = 14,
+}) {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) {
     throw new Error('Zadej prosím svůj Intervals.icu API klíč.');
@@ -78,14 +103,20 @@ export async function syncAthleteFromIntervals({ athleteId, apiKey, lookbackDays
   const now = new Date();
   const oldestDate = new Date(now);
   oldestDate.setDate(oldestDate.getDate() - lookbackDays);
+  const futureDate = new Date(now);
+  futureDate.setDate(futureDate.getDate() + lookaheadDays);
+
   const oldest = formatIsoDate(oldestDate);
   const newest = formatIsoDate(now);
+  const futureNewest = formatIsoDate(futureDate);
   const rangeParams = `?oldest=${encodeURIComponent(oldest)}&newest=${encodeURIComponent(newest)}`;
+  const eventsParams = `?oldest=${encodeURIComponent(oldest)}&newest=${encodeURIComponent(futureNewest)}`;
 
-  const [athleteRes, activitiesRes, wellnessRes] = await Promise.allSettled([
+  const [athleteRes, activitiesRes, wellnessRes, eventsRes] = await Promise.allSettled([
     fetchIntervalsJson(`/athlete/${encodeURIComponent(cleanId)}`, authHeader),
     fetchIntervalsJson(`/athlete/${encodeURIComponent(cleanId)}/activities${rangeParams}`, authHeader),
     fetchIntervalsJson(`/athlete/${encodeURIComponent(cleanId)}/wellness${rangeParams}`, authHeader),
+    fetchIntervalsJson(`/athlete/${encodeURIComponent(cleanId)}/events${eventsParams}`, authHeader),
   ]);
 
   if (activitiesRes.status === 'rejected') {
@@ -115,6 +146,18 @@ export async function syncAthleteFromIntervals({ athleteId, apiKey, lookbackDays
           }))
       : [];
 
+  const events =
+    eventsRes.status === 'fulfilled' && Array.isArray(eventsRes.value)
+      ? eventsRes.value
+          .filter((e) => {
+            if (!e) return false;
+            const cat = String(e.category || '').toUpperCase();
+            return QUEST_CATEGORIES.has(cat);
+          })
+          .map(normalizeEventRecord)
+          .filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(e.date))
+      : [];
+
   const profile = athleteRes.status === 'fulfilled' ? athleteRes.value : null;
   const resolvedAthleteId = profile?.id ? String(profile.id) : cleanId;
   const profileName = profile?.name ? String(profile.name).trim() : null;
@@ -124,6 +167,7 @@ export async function syncAthleteFromIntervals({ athleteId, apiKey, lookbackDays
     profileName,
     activities,
     wellness,
+    events,
     omittedStravaCount: Math.max(0, rawActivities.length - validRaw.length),
   };
 }

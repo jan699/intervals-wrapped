@@ -79,3 +79,68 @@ test('parseIntervalsCsv extracts valid workouts and wellness CTL', () => {
   assert.equal(parsed.wellness.length, 2);
   assert.equal(parsed.wellness[1].ctl, 49.1);
 });
+
+test('completed planned workouts award quest bonus in overall race and populate teamPlan', () => {
+  const room = {
+    code: 'QUEST-1',
+    name: 'Quest Team',
+    createdAt: '2026-01-01T00:00:00Z',
+    players: [
+      {
+        id: 'p1',
+        name: 'Bez Plánu',
+        capNumber: '1',
+        color: '#0EA5E9',
+        activities: [
+          { id: 'a1', date: '2026-05-02', type: 'Kayaking', name: 'Kajak', moving_time: 3600, distance: 8000, icu_training_load: 100 },
+        ],
+        wellness: [],
+        events: [],
+      },
+      {
+        id: 'p2',
+        name: 'Plnič Questů',
+        capNumber: '2',
+        color: '#10B981',
+        activities: [
+          { id: 'a2', date: '2026-05-02', type: 'CanoePolo', name: 'Kanoepolo', moving_time: 3600, distance: 7000, icu_training_load: 90 },
+        ],
+        wellness: [],
+        events: [
+          { id: 'e1', date: '2026-05-02', category: 'WORKOUT', type: 'CanoePolo', name: 'Plán: Kanoepolo', moving_time: 3600, icu_training_load: 90, paired_activity_id: 'a2' },
+          { id: 'e2', date: '2026-05-05', category: 'RACE_A', type: 'CanoePolo', name: 'Turnaj Praha', moving_time: 5400, icu_training_load: 110, paired_activity_id: null },
+        ],
+      },
+    ],
+  };
+
+  // In water layer (no quest bonus), p1 (100) leads p2 (90)
+  const waterSnap = buildRaceSnapshot(room, {
+    layer: 'water',
+    metric: 'load',
+    period: '7d',
+    referenceDate: '2026-05-03',
+  });
+  assert.equal(waterSnap.standings[0].id, 'p1');
+  assert.equal(waterSnap.standings[0].score, 100);
+  assert.equal(waterSnap.standings[1].score, 90);
+
+  // In overall race ('all'), p2 gets +23 TSS quest bonus (25% of 90) -> 113 TSS, overtaking p1!
+  const allSnap = buildRaceSnapshot(room, {
+    layer: 'all',
+    metric: 'load',
+    period: '7d',
+    referenceDate: '2026-05-03',
+  });
+  assert.equal(allSnap.standings[0].id, 'p2');
+  assert.equal(allSnap.standings[0].score, 113);
+  assert.equal(allSnap.standings[0].questStats.completed, 1);
+  assert.equal(allSnap.standings[0].questStats.bonusLoad, 23);
+
+  // Upcoming tournament appears in teamPlan
+  assert.equal(allSnap.teamPlan.length, 1);
+  assert.equal(allSnap.teamPlan[0].name, 'Turnaj Praha');
+  assert.equal(allSnap.teamPlan[0].rewardLoad, 50);
+  assert.equal(allSnap.teamPlan[0].isRace, true);
+});
+

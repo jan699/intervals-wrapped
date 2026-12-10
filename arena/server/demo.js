@@ -188,6 +188,96 @@ export function createDemoRoom(referenceDate = new Date()) {
       });
     }
 
+    const events = [];
+
+    // Create historical planned workouts (quests) from a subset of past activities + a few missed ones
+    for (let i = 0; i < activities.length; i += 1) {
+      const act = activities[i];
+      if (rand() < 0.34) {
+        events.push({
+          id: `ev-${spec.id}-${act.date}-${events.length}`,
+          date: act.date,
+          category: 'WORKOUT',
+          type: act.type,
+          name: `Plán: ${act.name}`,
+          layer: act.layer,
+          moving_time: act.moving_time,
+          icu_training_load: act.icu_training_load,
+          paired_activity_id: act.id,
+        });
+      }
+    }
+
+    // Add 2-3 missed planned workouts in the past 30 days for realism
+    for (let m = 0; m < 3; m += 1) {
+      const missOffset = 2 + Math.floor(rand() * 26);
+      const md = new Date(end);
+      md.setDate(md.getDate() - missOffset);
+      const mDate = formatIsoDate(md);
+      const hasActThatDay = activities.some((a) => a.date === mDate);
+      if (!hasActThatDay) {
+        const tpl = WATER_WORKOUTS[Math.floor(rand() * WATER_WORKOUTS.length)];
+        events.push({
+          id: `ev-miss-${spec.id}-${mDate}-${m}`,
+          date: mDate,
+          category: 'WORKOUT',
+          type: tpl.type,
+          name: `Plán: ${tpl.name}`,
+          layer: 'water',
+          moving_time: 3600,
+          icu_training_load: 62,
+          paired_activity_id: null,
+        });
+      }
+    }
+
+    // Upcoming 10-day team schedule (today + next 9 days)
+    const allPools = [
+      { rate: spec.waterRate * 1.15, list: WATER_WORKOUTS },
+      { rate: spec.cyclingRate * 1.05, list: CYCLING_WORKOUTS },
+      { rate: spec.strengthRate * 1.05, list: STRENGTH_WORKOUTS },
+    ];
+    for (let fwd = 0; fwd <= 9; fwd += 1) {
+      const fd = new Date(end);
+      fd.setDate(fd.getDate() + fwd);
+      const fDate = formatIsoDate(fd);
+
+      if (fwd === 5) {
+        events.push({
+          id: `ev-race-${spec.id}-${fDate}`,
+          date: fDate,
+          category: 'RACE_A',
+          type: 'CanoePolo',
+          name: 'Týmový turnaj Kanoepolo Cup',
+          layer: 'water',
+          moving_time: 5400,
+          icu_training_load: 110,
+          paired_activity_id: null,
+        });
+        continue;
+      }
+
+      for (const pool of allPools) {
+        if (rand() < pool.rate * 0.62) {
+          const tpl = pool.list[Math.floor(rand() * pool.list.length)];
+          const mins = Math.round(tpl.minMin + rand() * (tpl.maxMin - tpl.minMin));
+          const load = Math.round((mins / 60) * tpl.loadPerHr * spec.intensityBias);
+          events.push({
+            id: `ev-up-${spec.id}-${fDate}-${events.length}`,
+            date: fDate,
+            category: 'WORKOUT',
+            type: tpl.type,
+            name: tpl.name,
+            layer: classifySportLayer(tpl.type, tpl.name),
+            moving_time: mins * 60,
+            icu_training_load: load,
+            paired_activity_id: null,
+          });
+          break;
+        }
+      }
+    }
+
     return {
       id: spec.id,
       name: spec.name,
@@ -203,6 +293,7 @@ export function createDemoRoom(referenceDate = new Date()) {
       omittedStravaCount: 0,
       activities,
       wellness,
+      events,
     };
   });
 

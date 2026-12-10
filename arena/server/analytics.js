@@ -203,11 +203,164 @@ function computeStreak(activeDateSet, endDateStr) {
   return streak;
 }
 
+function computeQuestReward(ev) {
+  const isRace = /^RACE/i.test(String(ev.category || ''));
+  const plannedLoad =
+    Number(ev.icu_training_load || 0) > 0
+      ? Number(ev.icu_training_load)
+      : Math.round((Number(ev.moving_time || 3600) / 3600) * 48);
+
+  const load = isRace ? 50 : Math.min(45, Math.max(15, Math.round(plannedLoad * 0.25)));
+  const time = isRace ? 0.5 : 0.25;
+  const distance = isRace ? 5 : 2;
+  const sessions = 0.5;
+  return { load, time, distance, sessions, isRace, plannedLoad: Math.round(plannedLoad) };
+}
+
+/**
+ * Matches planned calendar workouts (quests) against completed activities.
+ * Completed quests earn bonus points applied in the overall race ('all' layer).
+ */
+export function evaluatePlayerQuests(rawEvents, rawActivities, oldest, newest) {
+  const events = Array.isArray(rawEvents) ? rawEvents : [];
+  const activities = Array.isArray(rawActivities) ? rawActivities : [];
+
+  const futureEndDate = parseIsoDate(newest) || new Date();
+  futureEndDate.setDate(futureEndDate.getDate() + 10);
+  const futureLimit = formatIsoDate(futureEndDate);
+
+  const usedActivityIds = new Set();
+  const byId = new Map();
+  const byDate = new Map();
+
+  for (const act of activities) {
+    const d = String(act.date || act.start_date_local || '').slice(0, 10);
+    if (!d) continue;
+    if (act.id) byId.set(String(act.id), act);
+    if (!byDate.has(d)) byDate.set(d, []);
+    byDate.get(d).push(act);
+  }
+
+  const periodEvents = events
+    .filter((e) => {
+      const d = String(e.date || e.start_date_local || '').slice(0, 10);
+      return d >= oldest && d <= newest;
+    })
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+
+  const bonusByDay = new Map();
+  const evaluatedPeriodQuests = [];
+  let completedCount = 0;
+  let totalBonusLoad = 0;
+  let totalBonusTime = 0;
+  let totalBonusDistance = 0;
+  let totalBonusSessions = 0;
+
+  for (const ev of periodEvents) {
+    const day = String(ev.date || ev.start_date_local || '').slice(0, 10);
+    const evLayer = ev.layer || classifySportLayer(ev.type, ev.name);
+    const reward = computeQuestReward(ev);
+
+    let matchedAct = null;
+    if (ev.paired_activity_id && byId.has(String(ev.paired_activity_id))) {
+      const candidate = byId.get(String(ev.paired_activity_id));
+      if (!usedActivityIds.has(candidate.id)) {
+        matchedAct = candidate;
+      }
+    }
+
+    if (!matchedAct) {
+      const sameDayActs = byDate.get(day) || [];
+      matchedAct =
+        sameDayActs.find((a) => {
+          if (a.id && usedActivityIds.has(a.id)) return false;
+          const actLayer = a.layer || classifySportLayer(a.type, a.name);
+          return actLayer === evLayer || evLayer === 'other';
+        }) ||
+        sameDayActs.find((a) => !(a.id && usedActivityIds.has(a.id))) ||
+        null;
+    }
+
+    const completed = Boolean(matchedAct);
+    if (completed) {
+      if (matchedAct.id) usedActivityIds.add(matchedAct.id);
+      completedCount += 1;
+      totalBonusLoad += reward.load;
+      totalBonusTime += reward.time;
+      totalBonusDistance += reward.distance;
+      totalBonusSessions += reward.sessions;
+
+      const cur = bonusByDay.get(day) || { load: 0, time: 0, distance: 0, sessions: 0 };
+      cur.load += reward.load;
+      cur.time += reward.time;
+      cur.distance += reward.distance;
+      cur.sessions += reward.sessions;
+      bonusByDay.set(day, cur);
+    }
+
+    evaluatedPeriodQuests.push({
+      id: ev.id,
+      date: day,
+      name: ev.name || ev.type || 'Plánovaný trénink',
+      category: ev.category || 'WORKOUT',
+      layer: evLayer,
+      hours: Math.round((Number(ev.moving_time || 0) / 3600) * 10) / 10,
+      plannedLoad: reward.plannedLoad,
+      rewardLoad: reward.load,
+      isRace: reward.isRace,
+      completed,
+    });
+  }
+
+  // Upcoming events: today (newest) through newest + 10 days
+  const completedTodayIds = new Set(
+    evaluatedPeriodQuests.filter((q) => q.date === newest && q.completed).map((q) => q.id)
+  );
+  const upcomingEvents = events
+    .filter((e) => {
+      const d = String(e.date || e.start_date_local || '').slice(0, 10);
+      return d >= newest && d <= futureLimit;
+    })
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+    .map((ev) => {
+      const day = String(ev.date || ev.start_date_local || '').slice(0, 10);
+      const evLayer = ev.layer || classifySportLayer(ev.type, ev.name);
+      const reward = computeQuestReward(ev);
+      return {
+        id: ev.id,
+        date: day,
+        name: ev.name || ev.type || 'Plánovaný trénink',
+        category: ev.category || 'WORKOUT',
+        layer: evLayer,
+        hours: Math.round((Number(ev.moving_time || 0) / 3600) * 10) / 10,
+        plannedLoad: reward.plannedLoad,
+        rewardLoad: reward.load,
+        isRace: reward.isRace,
+        completed: completedTodayIds.has(ev.id),
+      };
+    });
+
+  const total = periodEvents.length;
+  return {
+    completed: completedCount,
+    total,
+    completionRate: total > 0 ? Math.round((completedCount / total) * 100) : 0,
+    bonusLoad: Math.round(totalBonusLoad),
+    bonusTime: Math.round(totalBonusTime * 10) / 10,
+    bonusDistance: Math.round(totalBonusDistance * 10) / 10,
+    bonusSessions: Math.round(totalBonusSessions * 10) / 10,
+    bonusByDay,
+    recentQuests: evaluatedPeriodQuests.slice(-8).reverse(),
+    upcomingEvents,
+  };
+}
+
 /**
  * Builds the full race state for a room:
  * - Current standings with rank, score, gap to leader, layer breakdown, wellness (CTL/ATL/TSB)
+ * - Quest stats & bonus boost in overall race ('all' layer)
+ * - Upcoming team calendar plan
  * - Day-by-day cumulative frames for smooth animated race replay & overtaking
- * - Detected overtake events across the period
  */
 export function buildRaceSnapshot(room, options = {}) {
   const layer = SPORT_LAYERS[options.layer] ? options.layer : 'water';
@@ -223,11 +376,14 @@ export function buildRaceSnapshot(room, options = {}) {
   const playerSummaries = players.map((player) => {
     const rawActivities = Array.isArray(player.activities) ? player.activities : [];
     const rawWellness = Array.isArray(player.wellness) ? player.wellness : [];
+    const rawEvents = Array.isArray(player.events) ? player.events : [];
 
     const periodActivities = rawActivities.filter((a) => {
       const d = String(a.date || a.start_date_local || '').slice(0, 10);
       return d >= oldest && d <= newest;
     });
+
+    const questEval = evaluatePlayerQuests(rawEvents, rawActivities, oldest, newest);
 
     const layerStats = {
       water: { load: 0, time: 0, distance: 0, sessions: 0 },
@@ -265,6 +421,18 @@ export function buildRaceSnapshot(room, options = {}) {
         cur.time += hours;
         cur.distance += km;
         cur.sessions += 1;
+        dailyMap.set(day, cur);
+      }
+    }
+
+    // Apply completed quest bonuses in Overall Race ('all') so fulfilled planned workouts propel the player ahead
+    if (layer === 'all') {
+      for (const [day, bonus] of questEval.bonusByDay.entries()) {
+        const cur = dailyMap.get(day) || { load: 0, time: 0, distance: 0, sessions: 0 };
+        cur.load += bonus.load;
+        cur.time += bonus.time;
+        cur.distance += bonus.distance;
+        cur.sessions += bonus.sessions;
         dailyMap.set(day, cur);
       }
     }
@@ -395,6 +563,18 @@ export function buildRaceSnapshot(room, options = {}) {
         },
       },
       recentWorkouts,
+      questStats: {
+        completed: questEval.completed,
+        total: questEval.total,
+        completionRate: questEval.completionRate,
+        bonusLoad: questEval.bonusLoad,
+        bonusTime: questEval.bonusTime,
+        bonusDistance: questEval.bonusDistance,
+        bonusSessions: questEval.bonusSessions,
+        bonusApplied: layer === 'all',
+        recentQuests: questEval.recentQuests,
+      },
+      upcomingEvents: questEval.upcomingEvents,
       dailySeries,
     };
   });
@@ -488,6 +668,26 @@ export function buildRaceSnapshot(room, options = {}) {
     { load: 0, time: 0, distance: 0, sessions: 0 }
   );
 
+  // Aggregated upcoming team calendar plan (today + next 10 days)
+  const teamPlan = [];
+  for (const p of compactStandings) {
+    for (const ev of p.upcomingEvents || []) {
+      teamPlan.push({
+        ...ev,
+        playerId: p.id,
+        playerName: p.name,
+        capNumber: p.capNumber,
+        color: p.color,
+      });
+    }
+  }
+  teamPlan.sort(
+    (a, b) =>
+      String(a.date).localeCompare(String(b.date)) ||
+      Number(b.isRace) - Number(a.isRace) ||
+      a.playerName.localeCompare(b.playerName, 'cs')
+  );
+
   return {
     room: {
       code: room.code,
@@ -515,5 +715,6 @@ export function buildRaceSnapshot(room, options = {}) {
     standings: compactStandings,
     frames,
     overtakes: overtakes.slice(-24),
+    teamPlan,
   };
 }
