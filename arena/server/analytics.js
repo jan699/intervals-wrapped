@@ -823,25 +823,49 @@ function parseChoiceFromText(text) {
   return null;
 }
 
+function slugifyDecisionName(name) {
+  return normalizeText(name || 'rozhodovani')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+}
+
 function buildDecisionsBoard(room, players, _oldest, newest) {
-  const map = new Map();
+  const entries = [];
+  const entriesBySlug = new Map();
   const storedAnswers =
     room.decisionAnswers && typeof room.decisionAnswers === 'object' ? room.decisionAnswers : {};
 
-  const ensureDecision = (key, meta) => {
-    if (!map.has(key)) {
-      map.set(key, {
+  const CLUSTER_WINDOW_MS = 21 * 86400000;
+
+  const findOrCreateDecision = (name, dateStr, meta) => {
+    const slug = slugifyDecisionName(name);
+    const dateMs = (parseIsoDate(dateStr) || new Date()).getTime();
+    const bucket = entriesBySlug.get(slug) || [];
+
+    let entry = bucket.find((e) => Math.abs(e.anchorMs - dateMs) <= CLUSTER_WINDOW_MS) || null;
+    if (!entry) {
+      const key = bucket.length === 0 ? `dec:${slug}` : `dec:${slug}:${bucket.length + 1}`;
+      entry = {
         key,
-        date: meta.date,
-        name: meta.name,
+        slug,
+        anchorMs: dateMs,
+        dateVotes: new Map(),
+        date: dateStr,
+        name,
         description: meta.description || '',
         type: meta.type || 'Other',
-        moving_time: meta.moving_time || 900,
+        moving_time: meta.moving_time || 480,
         answersMap: new Map(),
         playerEvents: {},
-      });
+      };
+      bucket.push(entry);
+      entriesBySlug.set(slug, bucket);
+      entries.push(entry);
     }
-    const entry = map.get(key);
+
+    entry.dateVotes.set(dateStr, (entry.dateVotes.get(dateStr) || 0) + 1);
+
     // Prefer the longest non-empty prompt description from planned events
     if (meta.description && meta.description.length > entry.description.length && meta.isEvent) {
       entry.description = meta.description;
@@ -855,21 +879,19 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
       if (!isDecisionItem(ev)) continue;
       const d = String(ev.date || ev.start_date_local || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
-      const key = makeDecisionKey(ev.name, d);
-      const entry = ensureDecision(key, {
-        date: d,
-        name: ev.name,
+      const entry = findOrCreateDecision(ev.name, d, {
         description: ev.description || '',
         type: ev.type || 'Other',
-        moving_time: ev.moving_time || 900,
+        moving_time: ev.moving_time || 480,
         isEvent: true,
       });
+      // Preserve each player's own personal event ID & date (never moves their calendar)
       entry.playerEvents[p.id] = {
         id: ev.id,
         date: d,
         name: ev.name,
         type: ev.type || 'Other',
-        moving_time: ev.moving_time || 900,
+        moving_time: ev.moving_time || 480,
       };
     }
 
@@ -879,13 +901,10 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
       if (!isDecisionItem(act)) continue;
       const d = String(act.date || act.start_date_local || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
-      const key = makeDecisionKey(act.name, d);
-      const entry = ensureDecision(key, {
-        date: d,
-        name: act.name,
+      const entry = findOrCreateDecision(act.name, d, {
         description: '',
         type: act.type || 'Other',
-        moving_time: act.moving_time || 900,
+        moving_time: act.moving_time || 480,
         isEvent: false,
       });
       if (!entry.answersMap.has(p.id)) {
@@ -906,15 +925,28 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
     }
   }
 
-  // Overlay answers submitted via Intervals Arena (authoritative A/B + reason)
+  // Overlay answers submitted via Intervals Arena (supports both new dec:<slug> and legacy YYYY-MM-DD:<slug> keys)
+  const entryByKey = new Map(entries.map((e) => [e.key, e]));
   const playerById = new Map(players.map((p) => [p.id, p]));
-  for (const [key, perPlayer] of Object.entries(storedAnswers)) {
+  for (const [storedKey, perPlayer] of Object.entries(storedAnswers)) {
     if (!perPlayer || typeof perPlayer !== 'object') continue;
+    let entry = entryByKey.get(storedKey) || null;
+    if (!entry) {
+      const legacyMatch = /^(\d{4}-\d{2}-\d{2}):(.+)$/.exec(storedKey);
+      if (legacyMatch) {
+        const legacyMs = (parseIsoDate(legacyMatch[1]) || new Date()).getTime();
+        const legacyBucket = entriesBySlug.get(legacyMatch[2]) || [];
+        entry =
+          legacyBucket.find((e) => Math.abs(e.anchorMs - legacyMs) <= CLUSTER_WINDOW_MS) ||
+          legacyBucket[0] ||
+          null;
+      }
+    }
+    if (!entry) continue;
+
     for (const [playerId, ans] of Object.entries(perPlayer)) {
       const p = playerById.get(playerId);
       if (!p || !ans) continue;
-      const entry = map.get(key);
-      if (!entry) continue;
       entry.answersMap.set(playerId, {
         playerId: p.id,
         playerName: p.name,
@@ -939,19 +971,29 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
 
   const currentWeekStartMs = getIsoWeekStartMs(newest);
 
-  return [...map.values()]
+  return entries
     .map((entry) => {
+      // Pick the most common date among teammates (tie-break: earliest date)
+      let canonicalDate = entry.date;
+      let bestVotes = -1;
+      for (const [d, count] of entry.dateVotes.entries()) {
+        if (count > bestVotes || (count === bestVotes && d < canonicalDate)) {
+          bestVotes = count;
+          canonicalDate = d;
+        }
+      }
+
       const answers = [...entry.answersMap.values()].sort((a, b) =>
         String(b.answeredAt).localeCompare(String(a.answeredAt))
       );
       const votesA = answers.filter((a) => a.choice === 'A').length;
       const votesB = answers.filter((a) => a.choice === 'B').length;
       const { promptText, coachControl } = splitDecisionDescription(entry.description);
-      const entryWeekStartMs = getIsoWeekStartMs(entry.date);
+      const entryWeekStartMs = getIsoWeekStartMs(canonicalDate);
       const weekOffset = Math.round((entryWeekStartMs - currentWeekStartMs) / (7 * 86400000));
       return {
         key: entry.key,
-        date: entry.date,
+        date: canonicalDate,
         weekOffset,
         name: entry.name,
         description: promptText,
