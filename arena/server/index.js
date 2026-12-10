@@ -196,6 +196,7 @@ export function createArenaServer({
             isDemo: false,
             playerCount: room.players.length,
           },
+          roomAdminToken: room.roomAdminToken,
           importedCount,
           importErrors,
         });
@@ -206,6 +207,13 @@ export function createArenaServer({
       if (roomMatch) {
         const roomCode = decodeURIComponent(roomMatch[1]);
         const subRoute = roomMatch[2] || '';
+
+        // DELETE /api/rooms/:code (permanently delete a non-demo room)
+        if (method === 'DELETE' && subRoute === '') {
+          const deletedCode = store.deleteRoom(roomCode);
+          await store.flush();
+          return sendJson(res, 200, { ok: true, deletedCode });
+        }
 
         // GET /api/rooms/:code/race?layer=water&metric=load&period=30d
         if (method === 'GET' && (subRoute === '' || subRoute === 'race')) {
@@ -301,6 +309,7 @@ export function createArenaServer({
           const roomTeamKey = store.getRoomTeamApiKey(room);
           const results = [];
           for (const player of room.players) {
+            if (player.hidden) continue;
             const personalKey =
               player.source === 'api' && player.encryptedApiKey ? store.getPlayerApiKey(player) : null;
             const keyToUse = personalKey || (player.source === 'followed' ? roomTeamKey : null);
@@ -434,12 +443,25 @@ export function createArenaServer({
           });
         }
 
+        // PATCH /api/rooms/:code/players/:playerId (hide or unhide player)
+        const playerMatch = /^players\/([^/]+)$/.exec(subRoute);
+        if (method === 'PATCH' && playerMatch) {
+          const playerId = decodeURIComponent(playerMatch[1]);
+          const body = await readJsonBody(req);
+          const updated = store.setPlayerHidden(roomCode, playerId, Boolean(body.hidden));
+          await store.flush();
+          return sendJson(res, 200, {
+            ok: true,
+            player: { id: updated.id, name: updated.name, hidden: Boolean(updated.hidden) },
+          });
+        }
+
         // DELETE /api/rooms/:code/players/:playerId
-        const deleteMatch = /^players\/([^/]+)$/.exec(subRoute);
-        if (method === 'DELETE' && deleteMatch) {
-          const playerId = decodeURIComponent(deleteMatch[1]);
+        if (method === 'DELETE' && playerMatch) {
+          const playerId = decodeURIComponent(playerMatch[1]);
           const token = req.headers['x-player-token'] || url.searchParams.get('token') || '';
-          store.removePlayer(roomCode, playerId, String(token));
+          const roomAdminToken = req.headers['x-room-admin-token'] || '';
+          store.removePlayer(roomCode, playerId, String(token), String(roomAdminToken));
           await store.flush();
           return sendJson(res, 200, { ok: true });
         }
@@ -452,7 +474,7 @@ export function createArenaServer({
       serveStaticFile(pathname, res);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Neočekávaná chyba serveru.';
-      const status = /nenalezen|neplatn|zadej|existuje|oprávnění|příliš velký|chybí/i.test(msg) ? 400 : 500;
+      const status = /nenalezen|neplatn|zadej|existuje|oprávnění|příliš velký|chybí|nelze/i.test(msg) ? 400 : 500;
       sendJson(res, status, { error: msg });
     }
   });

@@ -129,13 +129,18 @@ export class ArenaStore {
 
   listRooms() {
     return Object.values(this.data.rooms)
-      .map((r) => ({
-        code: r.code,
-        name: r.name,
-        isDemo: Boolean(r.isDemo),
-        playerCount: Array.isArray(r.players) ? r.players.length : 0,
-        createdAt: r.createdAt,
-      }))
+      .map((r) => {
+        const all = Array.isArray(r.players) ? r.players : [];
+        const visibleCount = all.filter((p) => !p.hidden).length;
+        return {
+          code: r.code,
+          name: r.name,
+          isDemo: Boolean(r.isDemo),
+          playerCount: visibleCount,
+          hiddenCount: all.length - visibleCount,
+          createdAt: r.createdAt,
+        };
+      })
       .sort((a, b) => Number(b.isDemo) - Number(a.isDemo) || b.createdAt.localeCompare(a.createdAt));
   }
 
@@ -168,6 +173,7 @@ export class ArenaStore {
       name: cleanName,
       createdAt: new Date().toISOString(),
       isDemo: false,
+      roomAdminToken: generateToken(),
       encryptedTeamApiKey,
       players: [],
       decisionAnswers: {},
@@ -175,6 +181,18 @@ export class ArenaStore {
     this.data.rooms[finalCode] = room;
     this.save();
     return room;
+  }
+
+  deleteRoom(roomCode) {
+    const clean = sanitizeRoomCode(roomCode);
+    const room = this.data.rooms[clean];
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    if (room.isDemo || clean === 'DEMO-POLO') {
+      throw new Error('Ukázkovou místnost DEMO-POLO nelze smazat.');
+    }
+    delete this.data.rooms[clean];
+    this.save();
+    return clean;
   }
 
   getRoomTeamApiKey(room) {
@@ -273,7 +291,18 @@ export class ArenaStore {
     return player;
   }
 
-  removePlayer(roomCode, playerId, playerToken) {
+  setPlayerHidden(roomCode, playerId, hidden) {
+    const room = this.getRoom(roomCode);
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    const target = room.players.find((p) => p.id === playerId);
+    if (!target) throw new Error('Hráč nebyl nalezen.');
+
+    target.hidden = Boolean(hidden);
+    this.save();
+    return target;
+  }
+
+  removePlayer(roomCode, playerId, playerToken, roomAdminToken = '') {
     const room = this.getRoom(roomCode);
     if (!room) throw new Error('Místnost nebyla nalezena.');
     const idx = room.players.findIndex((p) => p.id === playerId);
@@ -283,11 +312,26 @@ export class ArenaStore {
     if (target.isDemo) {
       throw new Error('Demo hráče nelze z ukázkové místnosti odstranit.');
     }
-    if (!target.playerToken || target.playerToken !== playerToken) {
+
+    const isFollowed = target.source === 'followed';
+    const hasPlayerAuth = Boolean(target.playerToken && target.playerToken === playerToken);
+    const hasRoomAdminAuth = Boolean(room.roomAdminToken && roomAdminToken && room.roomAdminToken === roomAdminToken);
+
+    if (!isFollowed && !hasPlayerAuth && !hasRoomAdminAuth) {
       throw new Error('Nemáš oprávnění odstranit tohoto hráče.');
     }
 
     room.players.splice(idx, 1);
+
+    // Clean up any saved decision answers belonging to the deleted player
+    if (room.decisionAnswers && typeof room.decisionAnswers === 'object') {
+      for (const decMap of Object.values(room.decisionAnswers)) {
+        if (decMap && typeof decMap === 'object' && playerId in decMap) {
+          delete decMap[playerId];
+        }
+      }
+    }
+
     this.save();
     return true;
   }
