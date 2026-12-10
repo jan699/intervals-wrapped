@@ -229,6 +229,13 @@ const els = {
   adminPlayersList: document.getElementById('adminPlayersList'),
   adminDeleteRoomBtn: document.getElementById('adminDeleteRoomBtn'),
   adminPanelError: document.getElementById('adminPanelError'),
+  // Invite & Guide Modal
+  inviteModalBackdrop: document.getElementById('inviteModalBackdrop'),
+  closeInviteModalBtn: document.getElementById('closeInviteModalBtn'),
+  inviteRoomCodeBadge: document.getElementById('inviteRoomCodeBadge'),
+  inviteRoomCodeInline: document.getElementById('inviteRoomCodeInline'),
+  inviteRoomUrlInput: document.getElementById('inviteRoomUrlInput'),
+  inviteCopyLinkBtn: document.getElementById('inviteCopyLinkBtn'),
   toast: document.getElementById('toast'),
 };
 
@@ -1851,15 +1858,43 @@ els.syncRoomBtn.addEventListener('click', async () => {
   }
 });
 
-els.copyInviteBtn.addEventListener('click', async () => {
+function openInviteModal() {
+  if (!els.inviteModalBackdrop) return;
   const url = `${window.location.origin}/?room=${encodeURIComponent(state.roomCode)}`;
-  try {
-    await navigator.clipboard.writeText(url);
-    showToast(`Odkaz do místnosti ${state.roomCode} zkopírován!`);
-  } catch {
-    showToast(`Sdílej kód místnosti: ${state.roomCode}`);
-  }
-});
+  if (els.inviteRoomCodeBadge) els.inviteRoomCodeBadge.textContent = state.roomCode;
+  if (els.inviteRoomCodeInline) els.inviteRoomCodeInline.textContent = state.roomCode;
+  if (els.inviteRoomUrlInput) els.inviteRoomUrlInput.value = url;
+  els.inviteModalBackdrop.hidden = false;
+}
+
+function closeInviteModal() {
+  if (els.inviteModalBackdrop) els.inviteModalBackdrop.hidden = true;
+}
+
+els.copyInviteBtn.addEventListener('click', openInviteModal);
+
+if (els.closeInviteModalBtn) {
+  els.closeInviteModalBtn.addEventListener('click', closeInviteModal);
+}
+if (els.inviteModalBackdrop) {
+  els.inviteModalBackdrop.addEventListener('click', (e) => {
+    if (e.target === els.inviteModalBackdrop) closeInviteModal();
+  });
+}
+if (els.inviteCopyLinkBtn) {
+  els.inviteCopyLinkBtn.addEventListener('click', async () => {
+    const url = `${window.location.origin}/?room=${encodeURIComponent(state.roomCode)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast(`Odkaz do místnosti ${state.roomCode} zkopírován!`);
+    } catch {
+      if (els.inviteRoomUrlInput) {
+        els.inviteRoomUrlInput.select();
+      }
+      showToast(`Sdílej kód místnosti: ${state.roomCode}`);
+    }
+  });
+}
 
 els.openJoinBtn.addEventListener('click', openJoinModal);
 els.emptyJoinBtn.addEventListener('click', openJoinModal);
@@ -2284,6 +2319,7 @@ document.addEventListener('keydown', (e) => {
     closePlayerDrawer();
     closeIdentityModal();
     closeAdminModal();
+    closeInviteModal();
     els.roomModalBackdrop.hidden = true;
   }
 });

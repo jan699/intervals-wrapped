@@ -620,6 +620,13 @@
               </div>
               <div id="adminFollowedList" class="followed-athletes-list"></div>
             </div>
+            <details class="api-guide">
+              <summary>Nevidíš nového spoluhráče v seznamu? (Návod Follow / API klíč)</summary>
+              <ol>
+                <li><strong>Přes Follow (doporučeno):</strong> Otevři <a href="https://intervals.icu" target="_blank" rel="noopener">intervals.icu</a> → sekce <strong>Athletes</strong>, vyhledej spoluhráče a dej <strong>Follow</strong> (jakmile to potvrdí, klikni výše znovu na <em>Načíst sledované</em>).</li>
+                <li><strong>Přes vlastní API klíč:</strong> Pošli spoluhráči odkaz z tlačítka <em>Pozvat tým</em> – může se připojit sám přes <strong>+ Připojit se přes API</strong> (klíč najde v <em>Settings → Developer Settings → API Key</em>).</li>
+              </ol>
+            </details>
           </div>
 
           <div class="room-divider"></div>
@@ -645,6 +652,89 @@
           </div>
 
           <div class="form-error" id="adminPanelError" hidden></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Invite Team & How-to-Connect Guide Modal -->
+    <div class="modal-backdrop" id="inviteModalBackdrop" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="inviteModalTitle">
+        <div class="modal-head">
+          <div>
+            <h2 id="inviteModalTitle">Pozvat tým &amp; jak připojit hráče</h2>
+            <p class="modal-sub">
+              Pošli spoluhráčům odkaz na tuto místnost a vyber jeden ze dvou způsobů, jak do ní dostat jejich tréninky z Intervals.icu.
+            </p>
+          </div>
+          <button type="button" class="icon-close" id="closeInviteModalBtn" aria-label="Zavřít">
+            ✕
+          </button>
+        </div>
+
+        <div class="invite-modal-body">
+          <div class="invite-link-box">
+            <div class="invite-link-head">
+              <span>Odkaz do místnosti</span>
+              <span class="room-pill-code" id="inviteRoomCodeBadge">DEMO-POLO</span>
+            </div>
+            <div class="inline-code-form">
+              <input type="text" id="inviteRoomUrlInput" readonly aria-label="Odkaz do místnosti" />
+              <button type="button" class="btn btn-primary" id="inviteCopyLinkBtn">
+                Zkopírovat odkaz
+              </button>
+            </div>
+          </div>
+
+          <div class="guide-grid">
+            <article class="guide-card is-recommended">
+              <div class="guide-card-head">
+                <span class="guide-badge is-recommended">Doporučeno</span>
+                <h3>1. Přes Follow v Intervals.icu</h3>
+              </div>
+              <p class="guide-card-lead">
+                Spoluhráči <strong>nemusí nikam zadávat své API klíče</strong> – vše se načítá přes jeden týmový API klíč správce.
+              </p>
+              <ol class="guide-steps">
+                <li>
+                  V <a href="https://intervals.icu" target="_blank" rel="noopener">Intervals.icu</a> si se spoluhráčem nastavte <strong>Follow</strong> (v menu <em>Athletes</em> vyhledej jeho jméno → <em>Follow</em>, ať požadavek potvrdí).
+                </li>
+                <li>
+                  Správce místnosti klikne nahoře na <strong>👑 Správce</strong> → <strong>Načíst sledované</strong>, zaškrtne nového hráče a klikne <strong>+ Přidat vybrané</strong> (u nové místnosti přímo v okně <em>Vytvořit místnost</em>).
+                </li>
+                <li>
+                  Pošli spoluhráči odkaz výše. Po otevření stránky si jen vybere své jméno v okně <strong>„Kdo jsi?“</strong> a může rovnou soutěžit i odpovídat na <em>Rozhodování</em>.
+                </li>
+              </ol>
+            </article>
+
+            <article class="guide-card">
+              <div class="guide-card-head">
+                <span class="guide-badge">Individuální</span>
+                <h3>2. Přes vlastní API kód</h3>
+              </div>
+              <p class="guide-card-lead">
+                Každý hráč si připojí svůj účet sám. Ideální, pokud správce hráče na Intervals.icu nesleduje.
+              </p>
+              <ol class="guide-steps">
+                <li>
+                  Pošli spoluhráči odkaz výše (nebo kód místnosti <strong id="inviteRoomCodeInline">DEMO-POLO</strong>).
+                </li>
+                <li>
+                  Spoluhráč klikne vpravo nahoře na <strong>+ Připojit se přes API</strong>.
+                </li>
+                <li>
+                  Otevře <a href="https://intervals.icu/settings" target="_blank" rel="noopener">intervals.icu → Settings</a>, sjede dolů do <strong>Developer Settings</strong>, u <strong>API Key</strong> klikne na <em>View</em> a klíč vloží do formuláře (<em>Athlete ID</em> může nechat prázdné).
+                </li>
+              </ol>
+              <p class="field-hint">
+                Klíč zůstává na serveru zašifrovaný a nikdo jiný ho neuvidí. Zároveň umožní zapisovat odpovědi na <em>Rozhodování</em> přímo jako <em>Mark done</em> do vlastního kalendáře.
+              </p>
+            </article>
+          </div>
+
+          <p class="field-hint invite-csv-note">
+            <strong>Tip pro data ze Stravy:</strong> Aktivity nahrané do Intervals.icu ze Stravy API z licenčních důvodů nevrací – takový hráč může v okně <em>+ Připojit se přes API</em> přepnout na záložku <strong>CSV export</strong>.
+          </p>
         </div>
       </div>
     </div>
