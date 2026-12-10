@@ -1760,16 +1760,296 @@ body {
 
 @media (max-width: 640px) {
   .app-shell {
-    padding: 12px 12px 24px;
+    padding: 10px 10px calc(22px + env(safe-area-inset-bottom, 0px));
+    gap: 12px;
   }
-  .form-row-2 {
-    grid-template-columns: 1fr;
+
+  /* Topbar: crisp mobile grid with full-width primary CTA */
+  .topbar {
+    padding: 12px;
+    border-radius: var(--radius-md);
+    gap: 10px;
   }
+
+  .topbar-brand {
+    width: 100%;
+  }
+
+  .brand-title {
+    font-size: 1.08rem;
+  }
+
+  .brand-subtitle {
+    font-size: 0.76rem;
+  }
+
+  .topbar-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .topbar-actions .room-pill {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+    padding: 9px 12px;
+  }
+
+  .topbar-actions #openJoinBtn {
+    grid-column: 1 / -1;
+    padding: 11px 14px;
+    font-size: 0.9rem;
+  }
+
+  .topbar-actions .btn {
+    padding: 9px 10px;
+    font-size: 0.82rem;
+    min-height: 40px;
+  }
+
+  /* Swipeable single-row sport layer tabs */
+  .control-bar {
+    gap: 10px;
+  }
+
+  .layer-tabs {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .layer-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .layer-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 9px 13px;
+    font-size: 0.84rem;
+  }
+
+  .filter-group {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .segmented {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .seg-btn {
+    padding: 8px 4px;
+    font-size: 0.78rem;
+    text-align: center;
+  }
+
+  .select-wrap,
+  .metric-select {
+    width: 100%;
+    font-size: 16px;
+    padding: 10px 12px;
+  }
+
+  /* Arena panel */
+  .arena-panel,
+  .sidebar-panel,
+  .panel-card {
+    border-radius: var(--radius-md);
+  }
+
+  .arena-header,
+  .panel-header {
+    padding: 13px 14px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .arena-title {
+    font-size: 1rem;
+  }
+
   .team-summary-strip {
     width: 100%;
     justify-content: space-between;
+    gap: 10px;
   }
+
   .mini-stat {
     align-items: flex-start;
+  }
+
+  .canvas-stage {
+    min-height: 300px;
+  }
+
+  .overtake-banner {
+    max-width: calc(100% - 20px);
+    white-space: normal;
+    text-align: center;
+    font-size: 0.78rem;
+    padding: 6px 12px;
+  }
+
+  /* 2-row touch-friendly Replay Bar */
+  .replay-bar {
+    flex-wrap: wrap;
+    padding: 11px 12px;
+    gap: 8px;
+  }
+
+  .timeline-slider {
+    order: 1;
+    flex: 1 1 calc(100% - 96px);
+    min-height: 32px;
+  }
+
+  .timeline-date {
+    order: 2;
+    min-width: 82px;
+    font-size: 0.78rem;
+  }
+
+  .btn-replay {
+    order: 3;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 40px;
+  }
+
+  .btn-speed {
+    order: 4;
+    min-width: 48px;
+    min-height: 40px;
+  }
+
+  /* Decisions (Rozhodování) mobile layout */
+  .decisions-grid {
+    padding: 12px;
+    gap: 8px;
+  }
+
+  .decision-summary {
+    padding: 11px 12px;
+    align-items: flex-start;
+  }
+
+  .decision-summary-right {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+
+  .decision-body {
+    padding: 10px 12px 12px;
+  }
+
+  .decision-textarea {
+    font-size: 16px;
+  }
+
+  .decision-form-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .decision-form-foot .btn {
+    width: 100%;
+    min-height: 42px;
+  }
+
+  /* Team Plan & Quests: remove nested scroll traps on mobile */
+  .team-plan-body,
+  .quests-board-body {
+    padding: 12px;
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  .plan-event-row {
+    grid-template-columns: 26px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .plan-event-row .quest-reward-pill {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  #jumpToAllLayerBtn {
+    width: 100%;
+  }
+
+  /* Modals & Drawer: prevent iOS zoom on inputs */
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .modal-head,
+  .modal-form,
+  .room-modal-body {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .modal-tabs {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .field input[type='text'],
+  .field input[type='password'],
+  .inline-code-form input {
+    font-size: 16px;
+  }
+
+  .modal-actions {
+    flex-direction: column-reverse;
+  }
+
+  .modal-actions .btn {
+    width: 100%;
+    min-height: 42px;
+  }
+
+  .drawer-head,
+  .drawer-body,
+  .drawer-footer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .drawer-footer {
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Footer & Toast */
+  .app-footer {
+    padding: 12px 14px;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .footer-links {
+    justify-content: center;
+  }
+
+  .toast {
+    left: 12px;
+    right: 12px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    text-align: center;
   }
 }
