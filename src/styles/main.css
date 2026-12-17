@@ -266,6 +266,47 @@ input {
   display: block;
 }
 
+.mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mode-btn {
+  background: rgba(244, 241, 234, 0.04);
+  color: var(--bone-muted);
+  border: 1px solid rgba(244, 241, 234, 0.12);
+  border-radius: var(--radius-sm);
+  padding: 10px 10px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.mode-btn:hover {
+  color: var(--bone);
+  border-color: rgba(244, 241, 234, 0.28);
+}
+
+.mode-btn.is-active {
+  background: rgba(212, 245, 66, 0.14);
+  color: var(--lime);
+  border-color: rgba(212, 245, 66, 0.5);
+}
+
+.field-hint {
+  margin: 7px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--bone-muted);
+}
+
+.demo-actions {
+  display: grid;
+  gap: 10px;
+}
+
 .text-input {
   width: 100%;
   background: rgba(0, 0, 0, 0.32);
@@ -1220,6 +1261,26 @@ input {
 .perf-chip__val {
   font-size: 1.05rem;
   font-weight: 700;
+}
+
+.rank-num {
+  color: var(--slide-muted);
+  margin-right: 4px;
+  font-size: 0.82rem;
+}
+
+.team-awards-strip {
+  margin-top: 18px;
+}
+
+.perf-chip__name {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 2px;
 }
 
 /* Records Slide */

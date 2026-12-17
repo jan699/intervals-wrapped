@@ -91,10 +91,12 @@ export function renderWrappedPosterCanvas(wrapped, themeKey = 'carbon') {
   const bodyFont = '"Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif';
   const monoFont = '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
 
+  const isTeam = Boolean(wrapped.isTeam && wrapped.team);
+
   // Top header bar
   ctx.fillStyle = theme.muted;
   ctx.font = `600 24px ${monoFont}`;
-  ctx.fillText('INTERVALS WRAPPED', pad, 112);
+  ctx.fillText(isTeam ? 'TÝMOVÝ WRAPPED' : 'INTERVALS WRAPPED', pad, 112);
 
   ctx.textAlign = 'right';
   ctx.fillText(wrapped.periodShort.toUpperCase(), W - pad, 112);
@@ -104,10 +106,14 @@ export function renderWrappedPosterCanvas(wrapped, themeKey = 'carbon') {
   ctx.fillStyle = theme.divider;
   ctx.fillRect(pad, 138, innerW, 2);
 
-  // Athlete name & Archetype headline
+  // Athlete / Team name & Archetype headline
   ctx.fillStyle = theme.muted;
   ctx.font = `500 30px ${bodyFont}`;
-  ctx.fillText(wrapped.athleteName, pad, 212);
+  ctx.fillText(
+    isTeam ? `${wrapped.athleteName}  •  ${wrapped.team.memberCount} členů` : wrapped.athleteName,
+    pad,
+    212
+  );
 
   ctx.fillStyle = theme.fg;
   ctx.font = `800 66px ${displayFont}`;
@@ -125,7 +131,7 @@ export function renderWrappedPosterCanvas(wrapped, themeKey = 'carbon') {
 
   ctx.fillStyle = theme.muted;
   ctx.font = `600 24px ${monoFont}`;
-  ctx.fillText('CELKOVÝ ČAS V POHYBU', pad + 44, heroY + 62);
+  ctx.fillText(isTeam ? 'SPOLEČNÝ ČAS V POHYBU' : 'CELKOVÝ ČAS V POHYBU', pad + 44, heroY + 62);
 
   ctx.fillStyle = theme.fg;
   ctx.font = `800 132px ${displayFont}`;
@@ -134,7 +140,9 @@ export function renderWrappedPosterCanvas(wrapped, themeKey = 'carbon') {
   ctx.fillStyle = theme.muted;
   ctx.font = `500 26px ${bodyFont}`;
   ctx.fillText(
-    `${fmtInt(wrapped.totals.activities)} aktivit  •  ${fmtInt(wrapped.totals.activeDays)} aktivních dnů (${wrapped.totals.activeDayPct} %)`,
+    isTeam
+      ? `${fmtInt(wrapped.totals.activities)} aktivit  •  průměr ${fmtDec1(wrapped.team.avgHoursPerMember)} h / člen`
+      : `${fmtInt(wrapped.totals.activities)} aktivit  •  ${fmtInt(wrapped.totals.activeDays)} aktivních dnů (${wrapped.totals.activeDayPct} %)`,
     pad + 44,
     heroY + 242
   );
@@ -171,13 +179,21 @@ export function renderWrappedPosterCanvas(wrapped, themeKey = 'carbon') {
     {
       label: 'TRÉNINKOVÁ ZÁTĚŽ',
       value: `${fmtInt(wrapped.totals.load)} TSS`,
-      sub: `Peak Fitness (CTL): ${wrapped.fitness.peakCtl}`,
+      sub: isTeam
+        ? `${fmtInt(wrapped.equivalents.poloMatches)} zápasů kanoepola`
+        : `Peak Fitness (CTL): ${wrapped.fitness.peakCtl}`,
     },
-    {
-      label: 'NEJDELŠÍ SÉRIE',
-      value: `${wrapped.streaks.daily.length} dnů`,
-      sub: `${wrapped.streaks.weekly} týdnů v kuse`,
-    },
+    isTeam
+      ? {
+          label: 'TAHOUN TÝMU',
+          value: wrapped.team.awards.topHours?.name || '—',
+          sub: `${fmtDec1(wrapped.team.awards.topHours?.hours || 0)} h (${wrapped.team.awards.topHours?.sharePct || 0} % týmu)`,
+        }
+      : {
+          label: 'NEJDELŠÍ SÉRIE',
+          value: `${wrapped.streaks.daily.length} dnů`,
+          sub: `${wrapped.streaks.weekly} týdnů v kuse`,
+        },
   ];
 
   metrics.forEach((m, idx) => {
