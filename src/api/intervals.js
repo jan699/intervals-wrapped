@@ -128,3 +128,151 @@ export async function fetchIntervalsData({ athleteId, apiKey, oldest, newest }) 
     omittedStravaCount: rawActivities.length - validActivities.length,
   };
 }
+
+/**
+ * Fetch team data from all athletes the API key owner follows or coaches.
+ * Uses GET /api/v1/athlete/{id}/athlete-summary.json (requires personal API_KEY Basic Auth).
+ */
+export async function fetchTeamIntervalsData({
+  athleteId,
+  apiKey,
+  oldest,
+  newest,
+  teamName = '',
+  onProgress = null,
+}) {
+  const cleanKey = (apiKey || '').trim();
+  if (!cleanKey) {
+    throw new Error('Zadej prosím svůj Intervals.icu API klíč.');
+  }
+
+  const cleanId = (athleteId || '').trim() || '0';
+  const authHeader = buildAuthHeader(cleanKey);
+
+  if (onProgress) onProgress({ stage: 'roster', loaded: 0, total: 0 });
+
+  const [summaryResult, selfResult] = await Promise.allSettled([
+    fetchJsonWithFallback(
+      `/athlete/${encodeURIComponent(cleanId)}/athlete-summary.json`,
+      authHeader
+    ),
+    fetchJsonWithFallback(`/athlete/${encodeURIComponent(cleanId)}`, authHeader),
+  ]);
+
+  if (summaryResult.status === 'rejected') {
+    throw summaryResult.reason;
+  }
+
+  const summaryRows = Array.isArray(summaryResult.value) ? summaryResult.value : [];
+  const rosterMap = new Map();
+
+  // Deduplicate athletes from athlete-summary.json (may return multiple weekly rows per athlete)
+  for (const row of summaryRows) {
+    if (!row) continue;
+    const id = String(row.athlete_id ?? row.id ?? '').trim();
+    if (!id) continue;
+    if (!rosterMap.has(id)) {
+      const name = String(row.athlete_name ?? row.name ?? `Atlet ${id}`).trim();
+      rosterMap.set(id, { id, name });
+    }
+  }
+
+  // Ensure the caller themselves is included if not already in summary
+  if (selfResult.status === 'fulfilled' && selfResult.value?.id) {
+    const selfId = String(selfResult.value.id);
+    if (!rosterMap.has(selfId)) {
+      rosterMap.set(selfId, {
+        id: selfId,
+        name: String(selfResult.value.name || 'Já').trim(),
+      });
+    }
+  }
+
+  const roster = Array.from(rosterMap.values());
+  if (roster.length === 0) {
+    throw new Error(
+      'Nepodařilo se najít žádné sledované sportovce. Zkontroluj v Intervals.icu, že sleduješ členy týmu (Athletes / Following).'
+    );
+  }
+
+  const rangeParams = `?oldest=${encodeURIComponent(oldest)}&newest=${encodeURIComponent(newest)}`;
+  const members = [];
+  const skippedMembers = [];
+  let totalOmittedStrava = 0;
+  let loadedCount = 0;
+
+  // Fetch activities in batches of 4 to stay fast and polite to Intervals.icu rate limits
+  const BATCH_SIZE = 4;
+  for (let i = 0; i < roster.length; i += BATCH_SIZE) {
+    const batch = roster.slice(i, i + BATCH_SIZE);
+    const batchResults = await Promise.allSettled(
+      batch.map(async (member) => {
+        const raw = await fetchJsonWithFallback(
+          `/athlete/${encodeURIComponent(member.id)}/activities${rangeParams}`,
+          authHeader
+        );
+        const list = Array.isArray(raw) ? raw : [];
+        const valid = list
+          .filter(
+            (a) =>
+              a &&
+              (Number(a.moving_time) > 0 || Number(a.elapsed_time) > 0 || Number(a.distance) > 0)
+          )
+          .map((a) => ({
+            ...a,
+            _athleteId: member.id,
+            _athleteName: member.name,
+          }));
+        return {
+          id: member.id,
+          name: member.name,
+          activities: valid,
+          omittedStrava: list.length - valid.length,
+        };
+      })
+    );
+
+    batchResults.forEach((res, idx) => {
+      loadedCount++;
+      const member = batch[idx];
+      if (res.status === 'fulfilled') {
+        totalOmittedStrava += res.value.omittedStrava;
+        if (res.value.activities.length > 0) {
+          members.push(res.value);
+        } else {
+          skippedMembers.push({ name: member.name, reason: 'empty' });
+        }
+      } else {
+        skippedMembers.push({ name: member.name, reason: 'error' });
+      }
+      if (onProgress) {
+        onProgress({ stage: 'activities', loaded: loadedCount, total: roster.length });
+      }
+    });
+  }
+
+  if (members.length === 0) {
+    if (totalOmittedStrava > 0) {
+      throw new Error(
+        'U sledovaných členů týmu byly nalezeny pouze aktivity ze Stravy, které Intervals.icu API kvůli podmínkám Stravy nevrací.'
+      );
+    }
+    throw new Error(
+      `U žádného ze ${roster.length} sledovaných sportovců nebyly v období (${oldest} až ${newest}) nalezeny aktivity.`
+    );
+  }
+
+  const defaultTeamName =
+    selfResult.status === 'fulfilled' && selfResult.value?.name
+      ? `Tým ${selfResult.value.name}`
+      : 'Náš tým';
+
+  return {
+    teamName: (teamName || '').trim() || defaultTeamName,
+    members,
+    totalRosterCount: roster.length,
+    skippedMembers,
+    totalOmittedStrava,
+  };
+}
+

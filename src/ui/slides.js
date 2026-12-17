@@ -77,6 +77,7 @@ export function getSlides(wrapped, state = {}) {
   const posterThemeKey = state.posterTheme || 'carbon';
   const posterTheme = POSTER_THEMES[posterThemeKey] || POSTER_THEMES.carbon;
   const topSport = wrapped.sports[0];
+  const isTeam = Boolean(wrapped.isTeam && wrapped.team);
 
   return [
     {
@@ -85,22 +86,26 @@ export function getSlides(wrapped, state = {}) {
       themeClass: 'slide--carbon',
       render: () => `
         <div class="slide-body slide-body--intro">
-          <div class="slide-eyebrow anim-up" style="--d: 0ms">INTERVALS WRAPPED • ${escapeHtml(wrapped.periodShort.toUpperCase())}</div>
+          <div class="slide-eyebrow anim-up" style="--d: 0ms">${isTeam ? 'TÝMOVÝ WRAPPED' : 'INTERVALS WRAPPED'} • ${escapeHtml(wrapped.periodShort.toUpperCase())}</div>
           <h2 class="slide-headline slide-headline--xl anim-up" style="--d: 90ms">
-            ${escapeHtml(wrapped.athleteName)},<br />takhle chutnal<br />tvůj rok v pohybu.
+            ${escapeHtml(wrapped.athleteName)},<br />${isTeam ? 'takhle makal<br />celý váš tým.' : 'takhle chutnal<br />tvůj rok v pohybu.'}
           </h2>
           <p class="slide-lead anim-up" style="--d: 180ms">
-            Od ${fmtDateCz(wrapped.dateRange.first)} do ${fmtDateCz(wrapped.dateRange.last)} jsi nenechal tělo zahálet.
+            ${
+              isTeam
+                ? `Od ${fmtDateCz(wrapped.dateRange.first)} do ${fmtDateCz(wrapped.dateRange.last)} spojilo síly <strong>${wrapped.team.memberCount} členů</strong> týmu.`
+                : `Od ${fmtDateCz(wrapped.dateRange.first)} do ${fmtDateCz(wrapped.dateRange.last)} jsi nenechal tělo zahálet.`
+            }
           </p>
 
           <div class="intro-stat-strip anim-up" style="--d: 260ms">
             <div class="intro-stat">
               <span class="mono-num intro-stat__val">${fmtInt(wrapped.totals.activities)}</span>
-              <span class="intro-stat__lbl">dokončených aktivit</span>
+              <span class="intro-stat__lbl">${isTeam ? 'týmových aktivit' : 'dokončených aktivit'}</span>
             </div>
             <div class="intro-stat">
-              <span class="mono-num intro-stat__val">${fmtInt(wrapped.totals.activeDays)}</span>
-              <span class="intro-stat__lbl">aktivních dnů (${wrapped.totals.activeDayPct} %)</span>
+              <span class="mono-num intro-stat__val">${isTeam ? wrapped.team.memberCount : fmtInt(wrapped.totals.activeDays)}</span>
+              <span class="intro-stat__lbl">${isTeam ? 'aktivních členů týmu' : `aktivních dnů (${wrapped.totals.activeDayPct} %)`}</span>
             </div>
           </div>
 
@@ -116,13 +121,17 @@ export function getSlides(wrapped, state = {}) {
       themeClass: 'slide--lime',
       render: () => `
         <div class="slide-body">
-          <div class="slide-eyebrow anim-up" style="--d: 0ms">01 / CELKOVÝ OBJEM</div>
+          <div class="slide-eyebrow anim-up" style="--d: 0ms">01 / ${isTeam ? 'TÝMOVÝ OBJEM' : 'CELKOVÝ OBJEM'}</div>
           <div class="hero-metric anim-up" style="--d: 80ms">
             <span class="hero-metric__number mono-num">${fmtInt(wrapped.totals.hours)}</span>
             <span class="hero-metric__unit">hodin</span>
           </div>
           <p class="slide-lead anim-up" style="--d: 160ms">
-            To je <strong>${fmtDec1(wrapped.equivalents.fullDaysMoving)} celých dnů</strong> čistého pohybu a průměrně <strong>${fmtDec1(wrapped.totals.avgWeeklyHours)} h</strong> týdně.
+            ${
+              isTeam
+                ? `Dohromady <strong>${fmtDec1(wrapped.equivalents.fullDaysMoving)} celých dnů</strong> pohybu — průměrně <strong>${fmtDec1(wrapped.team.avgHoursPerMember)} h</strong> na člena.`
+                : `To je <strong>${fmtDec1(wrapped.equivalents.fullDaysMoving)} celých dnů</strong> čistého pohybu a průměrně <strong>${fmtDec1(wrapped.totals.avgWeeklyHours)} h</strong> týdně.`
+            }
           </p>
 
           <div class="metric-duo anim-up" style="--d: 240ms">
@@ -176,12 +185,12 @@ export function getSlides(wrapped, state = {}) {
         const maxH = list[0]?.hours || 1;
         return `
           <div class="slide-body">
-            <div class="slide-eyebrow anim-up" style="--d: 0ms">02 / TVOJE DISCIPLÍNY</div>
+            <div class="slide-eyebrow anim-up" style="--d: 0ms">02 / ${isTeam ? 'TÝMOVÉ DISCIPLÍNY' : 'TVOJE DISCIPLÍNY'}</div>
             <h2 class="slide-headline anim-up" style="--d: 80ms">
               Královnou roku byla<br />${escapeHtml(topSport ? topSport.label : 'aktivita')}.
             </h2>
             <p class="slide-lead anim-up" style="--d: 150ms">
-              Celkem jsi prostřídal <strong>${wrapped.sports.length}</strong> ${wrapped.sports.length === 1 ? 'disciplínu' : wrapped.sports.length < 5 ? 'disciplíny' : 'disciplín'}.
+              ${isTeam ? 'Celý tým dohromady prostřídal' : 'Celkem jsi prostřídal'} <strong>${wrapped.sports.length}</strong> ${wrapped.sports.length === 1 ? 'disciplínu' : wrapped.sports.length < 5 ? 'disciplíny' : 'disciplín'}.
             </p>
 
             <div class="sport-bars anim-up" style="--d: 220ms">
@@ -219,7 +228,7 @@ export function getSlides(wrapped, state = {}) {
               Nejsilnější měsíc?<br />${escapeHtml(wrapped.peakMonth ? wrapped.peakMonth.full : '—')}.
             </h2>
             <p class="slide-lead anim-up" style="--d: 140ms">
-              Právě <strong>${escapeHtml(wrapped.peakMonth ? wrapped.peakMonth.inPhrase : '—')}</strong> jsi odtrénoval <strong>${fmtDec1(wrapped.peakMonth?.hours || 0)} h</strong> (${wrapped.peakMonth?.count || 0} aktivit).
+              Právě <strong>${escapeHtml(wrapped.peakMonth ? wrapped.peakMonth.inPhrase : '—')}</strong> ${isTeam ? 'tým společně odtrénoval' : 'jsi odtrénoval'} <strong>${fmtDec1(wrapped.peakMonth?.hours || 0)} h</strong> (${wrapped.peakMonth?.count || 0} aktivit).
             </p>
 
             <div class="month-chart anim-up" style="--d: 200ms" role="img" aria-label="Měsíční objem hodin">
@@ -252,75 +261,152 @@ export function getSlides(wrapped, state = {}) {
               <div class="rhythm-facts">
                 <span>Nejvíc času <strong>${escapeHtml(wrapped.favoriteDay.inPhrase)}</strong></span>
                 <span>Nejčastěji: <strong>${escapeHtml(wrapped.favoriteTimeOfDay.label)}</strong></span>
-                <span>Nejdelší série: <strong>${wrapped.streaks.daily.length} dnů</strong> (${wrapped.streaks.weekly} týdnů v řadě)</span>
+                <span>${isTeam ? `Celková týmová zátěž: <strong>${fmtInt(wrapped.totals.load)} TSS</strong>` : `Nejdelší série: <strong>${wrapped.streaks.daily.length} dnů</strong> (${wrapped.streaks.weekly} týdnů v řadě)`}</span>
               </div>
             </div>
           </div>
         `;
       },
     },
-    {
-      id: 'fitness',
-      title: 'Kondice & Zátěž',
-      themeClass: 'slide--petrol',
-      render: () => {
-        const { fitness, totals } = wrapped;
-        const deltaSign = fitness.ctlDelta > 0 ? '+' : '';
-        const perfItems = [];
-        if (fitness.maxFtp > 0) perfItems.push({ label: 'MAX FTP', value: `${fitness.maxFtp} W` });
-        if (fitness.maxNp > 0) perfItems.push({ label: 'MAX NP', value: `${fitness.maxNp} W` });
-        if (fitness.avgHr > 0) perfItems.push({ label: 'PRŮM. TEP', value: `${fitness.avgHr} bpm` });
-        if (fitness.maxHr > 0) perfItems.push({ label: 'MAX TEP', value: `${fitness.maxHr} bpm` });
+    isTeam
+      ? {
+          id: 'team-leaderboard',
+          title: 'Týmový žebříček',
+          themeClass: 'slide--petrol',
+          render: () => {
+            const top5 = wrapped.team.leaderboard.slice(0, 5);
+            const maxH = top5[0]?.hours || 1;
+            const { awards } = wrapped.team;
+            const awardCards = [
+              awards.topWater && {
+                label: 'KRÁL VODY',
+                name: awards.topWater.name,
+                val: `${fmtDec1(awards.topWater.waterHours)} h`,
+              },
+              awards.topDays && {
+                label: 'NEJVÍC DNŮ',
+                name: awards.topDays.name,
+                val: `${awards.topDays.activeDays} dnů`,
+              },
+              awards.topLoad && {
+                label: 'NEJVYŠŠÍ ZÁTĚŽ',
+                name: awards.topLoad.name,
+                val: `${fmtInt(awards.topLoad.load)} TSS`,
+              },
+            ].filter(Boolean);
 
-        return `
-          <div class="slide-body">
-            <div class="slide-eyebrow anim-up" style="--d: 0ms">04 / KONDICE & ZÁTĚŽ</div>
-            <h2 class="slide-headline anim-up" style="--d: 80ms">
-              Vrchol formy:<br />Fitness ${fitness.peakCtl} CTL.
-            </h2>
-            <p class="slide-lead anim-up" style="--d: 140ms">
-              Celková zátěž <strong>${fmtInt(totals.load)} TSS</strong>${fitness.peakCtlDate ? `, vrchol ${fmtDateCz(fitness.peakCtlDate)}` : ''} (změna CTL: <strong>${deltaSign}${fitness.ctlDelta}</strong>).
-            </p>
+            return `
+              <div class="slide-body">
+                <div class="slide-eyebrow anim-up" style="--d: 0ms">04 / TÝMOVÝ ŽEBŘÍČEK</div>
+                <h2 class="slide-headline anim-up" style="--d: 80ms">
+                  Tahoun roku:<br />${escapeHtml(awards.topHours?.name || '—')}.
+                </h2>
+                <p class="slide-lead anim-up" style="--d: 140ms">
+                  TOP ${top5.length} z ${wrapped.team.memberCount} aktivních členů podle celkového času v pohybu.
+                </p>
 
-            <div class="ctl-card anim-up" style="--d: 210ms">
-              ${buildCtlSvg(fitness.ctlSeries)}
-            </div>
-
-            <div class="intensity-block anim-up" style="--d: 280ms">
-              <div class="intensity-block__title">ROZLOŽENÍ INTENZITY TRÉNINKŮ</div>
-              <div class="intensity-bar">
-                <div class="intensity-seg intensity-seg--easy" style="width: ${fitness.intensityPct.easy}%"></div>
-                <div class="intensity-seg intensity-seg--mod" style="width: ${fitness.intensityPct.moderate}%"></div>
-                <div class="intensity-seg intensity-seg--hard" style="width: ${fitness.intensityPct.hard}%"></div>
-              </div>
-              <div class="intensity-legend mono-num">
-                <span>Lehké ${fitness.intensityPct.easy} %</span>
-                <span>Střední ${fitness.intensityPct.moderate} %</span>
-                <span>Náročné ${fitness.intensityPct.hard} %</span>
-              </div>
-            </div>
-
-            ${
-              perfItems.length > 0
-                ? `<div class="perf-strip anim-up" style="--d: 340ms">
-                    ${perfItems
-                      .slice(0, 3)
-                      .map(
-                        (item) => `
-                      <div class="perf-chip">
-                        <span class="perf-chip__lbl">${item.label}</span>
-                        <span class="perf-chip__val mono-num">${item.value}</span>
+                <div class="sport-bars anim-up" style="--d: 200ms">
+                  ${top5
+                    .map(
+                      (m, idx) => `
+                    <div class="sport-row" style="--bar-delay: ${220 + idx * 65}ms">
+                      <div class="sport-row__top">
+                        <span class="sport-row__name"><span class="rank-num mono-num">#${idx + 1}</span> ${escapeHtml(m.name)}</span>
+                        <span class="sport-row__meta mono-num">${fmtDec1(m.hours)} h · ${m.activities}×</span>
                       </div>
-                    `
-                      )
-                      .join('')}
-                  </div>`
-                : ''
-            }
-          </div>
-        `;
-      },
-    },
+                      <div class="sport-bar-track">
+                        <div class="sport-bar-fill" style="--w: ${Math.max(8, Math.round((m.hours / maxH) * 100))}%; background: ${idx === 0 ? '#F5A623' : '#38BDF8'}"></div>
+                      </div>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>
+
+                ${
+                  awardCards.length > 0
+                    ? `<div class="perf-strip team-awards-strip anim-up" style="--d: 340ms">
+                        ${awardCards
+                          .slice(0, 3)
+                          .map(
+                            (a) => `
+                          <div class="perf-chip">
+                            <span class="perf-chip__lbl">${a.label}</span>
+                            <span class="perf-chip__name">${escapeHtml(a.name)}</span>
+                            <span class="perf-chip__val mono-num">${a.val}</span>
+                          </div>
+                        `
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+              </div>
+            `;
+          },
+        }
+      : {
+          id: 'fitness',
+          title: 'Kondice & Zátěž',
+          themeClass: 'slide--petrol',
+          render: () => {
+            const { fitness, totals } = wrapped;
+            const deltaSign = fitness.ctlDelta > 0 ? '+' : '';
+            const perfItems = [];
+            if (fitness.maxFtp > 0) perfItems.push({ label: 'MAX FTP', value: `${fitness.maxFtp} W` });
+            if (fitness.maxNp > 0) perfItems.push({ label: 'MAX NP', value: `${fitness.maxNp} W` });
+            if (fitness.avgHr > 0) perfItems.push({ label: 'PRŮM. TEP', value: `${fitness.avgHr} bpm` });
+            if (fitness.maxHr > 0) perfItems.push({ label: 'MAX TEP', value: `${fitness.maxHr} bpm` });
+
+            return `
+              <div class="slide-body">
+                <div class="slide-eyebrow anim-up" style="--d: 0ms">04 / KONDICE & ZÁTĚŽ</div>
+                <h2 class="slide-headline anim-up" style="--d: 80ms">
+                  Vrchol formy:<br />Fitness ${fitness.peakCtl} CTL.
+                </h2>
+                <p class="slide-lead anim-up" style="--d: 140ms">
+                  Celková zátěž <strong>${fmtInt(totals.load)} TSS</strong>${fitness.peakCtlDate ? `, vrchol ${fmtDateCz(fitness.peakCtlDate)}` : ''} (změna CTL: <strong>${deltaSign}${fitness.ctlDelta}</strong>).
+                </p>
+
+                <div class="ctl-card anim-up" style="--d: 210ms">
+                  ${buildCtlSvg(fitness.ctlSeries)}
+                </div>
+
+                <div class="intensity-block anim-up" style="--d: 280ms">
+                  <div class="intensity-block__title">ROZLOŽENÍ INTENZITY TRÉNINKŮ</div>
+                  <div class="intensity-bar">
+                    <div class="intensity-seg intensity-seg--easy" style="width: ${fitness.intensityPct.easy}%"></div>
+                    <div class="intensity-seg intensity-seg--mod" style="width: ${fitness.intensityPct.moderate}%"></div>
+                    <div class="intensity-seg intensity-seg--hard" style="width: ${fitness.intensityPct.hard}%"></div>
+                  </div>
+                  <div class="intensity-legend mono-num">
+                    <span>Lehké ${fitness.intensityPct.easy} %</span>
+                    <span>Střední ${fitness.intensityPct.moderate} %</span>
+                    <span>Náročné ${fitness.intensityPct.hard} %</span>
+                  </div>
+                </div>
+
+                ${
+                  perfItems.length > 0
+                    ? `<div class="perf-strip anim-up" style="--d: 340ms">
+                        ${perfItems
+                          .slice(0, 3)
+                          .map(
+                            (item) => `
+                          <div class="perf-chip">
+                            <span class="perf-chip__lbl">${item.label}</span>
+                            <span class="perf-chip__val mono-num">${item.value}</span>
+                          </div>
+                        `
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+              </div>
+            `;
+          },
+        },
     {
       id: 'records',
       title: 'Největší výkony',
@@ -331,38 +417,41 @@ export function getSlides(wrapped, state = {}) {
           records.longestWater &&
           (wrapped.isWaterFocused || !records.highestElevation || records.highestElevation.elevationM < 300);
 
+        const recMeta = (rec) =>
+          `${rec.athleteName ? `${rec.athleteName} · ` : ''}${rec.sport} · ${fmtDateCz(rec.date)}`;
+
         const rows = [
           records.longestTime && {
             tag: 'NEJDELŠÍ TRÉNINK',
             metric: fmtDuration(records.longestTime.movingSec),
             name: records.longestTime.name,
-            meta: `${records.longestTime.sport} · ${fmtDateCz(records.longestTime.date)}`,
+            meta: recMeta(records.longestTime),
           },
           showWaterRecord &&
             records.longestWater.name !== records.longestTime?.name && {
               tag: 'NEJDELŠÍ NA VODĚ',
               metric: fmtDuration(records.longestWater.movingSec),
               name: records.longestWater.name,
-              meta: `${records.longestWater.sport} · ${fmtDateCz(records.longestWater.date)}`,
+              meta: recMeta(records.longestWater),
             },
           records.longestDistance && {
             tag: 'NEJDELŠÍ TRASA',
             metric: `${fmtDec1(records.longestDistance.distanceKm)} km`,
             name: records.longestDistance.name,
-            meta: `${records.longestDistance.sport} · ${fmtDateCz(records.longestDistance.date)}`,
+            meta: recMeta(records.longestDistance),
           },
           !showWaterRecord &&
             records.highestElevation && {
               tag: 'NEJVĚTŠÍ PŘEVÝŠENÍ',
               metric: `${fmtInt(records.highestElevation.elevationM)} m`,
               name: records.highestElevation.name,
-              meta: `${records.highestElevation.sport} · ${fmtDateCz(records.highestElevation.date)}`,
+              meta: recMeta(records.highestElevation),
             },
           records.hardestLoad && {
             tag: 'NEJTĚŽŠÍ TRÉNINK',
             metric: `${fmtInt(records.hardestLoad.load)} TSS`,
             name: records.hardestLoad.name,
-            meta: `${records.hardestLoad.sport} · ${fmtDateCz(records.hardestLoad.date)}`,
+            meta: recMeta(records.hardestLoad),
           },
         ]
           .filter(Boolean)
@@ -370,9 +459,9 @@ export function getSlides(wrapped, state = {}) {
 
         return `
           <div class="slide-body">
-            <div class="slide-eyebrow anim-up" style="--d: 0ms">05 / NEJVĚTŠÍ VÝKONY</div>
+            <div class="slide-eyebrow anim-up" style="--d: 0ms">05 / ${isTeam ? 'TÝMOVÉ REKORDY' : 'NEJVĚTŠÍ VÝKONY'}</div>
             <h2 class="slide-headline anim-up" style="--d: 80ms">
-              Dny, kdy jsi<br />posunul hranice.
+              ${isTeam ? 'Dny, kdy tým<br />posunul hranice.' : 'Dny, kdy jsi<br />posunul hranice.'}
             </h2>
 
             <div class="records-list">
@@ -397,11 +486,11 @@ export function getSlides(wrapped, state = {}) {
     },
     {
       id: 'archetype',
-      title: 'Tvoje osobnost',
+      title: isTeam ? 'Týmový archetyp' : 'Tvoje osobnost',
       themeClass: 'slide--gold',
       render: () => `
         <div class="slide-body slide-body--archetype">
-          <div class="slide-eyebrow anim-up" style="--d: 0ms">06 / SPORTOVNÍ ARCHETYP</div>
+          <div class="slide-eyebrow anim-up" style="--d: 0ms">06 / ${isTeam ? 'TÝMOVÝ ARCHETYP' : 'SPORTOVNÍ ARCHETYP'}</div>
           <h2 class="slide-headline slide-headline--xl anim-up" style="--d: 90ms">
             ${escapeHtml(wrapped.archetype.title)}
           </h2>
@@ -463,15 +552,15 @@ export function getSlides(wrapped, state = {}) {
           wrapped.isWaterFocused || (wrapped.water?.sessions > 0 && wrapped.totals.elevationM < 5000);
         return `
         <div class="slide-body slide-body--summary">
-          <div class="slide-eyebrow anim-up" style="--d: 0ms">07 / SDÍLEJ SVŮJ ROK</div>
+          <div class="slide-eyebrow anim-up" style="--d: 0ms">07 / ${isTeam ? 'SDÍLEJ TÝMOVÝ ROK' : 'SDÍLEJ SVŮJ ROK'}</div>
 
           <div class="poster-preview anim-up" style="--d: 80ms; --p-bg: ${posterTheme.bg}; --p-surface: ${posterTheme.surface}; --p-fg: ${posterTheme.fg}; --p-muted: ${posterTheme.muted}; --p-accent: ${posterTheme.accent}; --p-div: ${posterTheme.divider}">
             <div class="poster-preview__top mono-num">
-              <span>INTERVALS WRAPPED</span>
+              <span>${isTeam ? 'TÝMOVÝ WRAPPED' : 'INTERVALS WRAPPED'}</span>
               <span>${escapeHtml(wrapped.periodShort.toUpperCase())}</span>
             </div>
             <div class="poster-preview__title">${escapeHtml(wrapped.archetype.title)}</div>
-            <div class="poster-preview__name">${escapeHtml(wrapped.athleteName)}</div>
+            <div class="poster-preview__name">${escapeHtml(wrapped.athleteName)}${isTeam ? ` · ${wrapped.team.memberCount} členů` : ''}</div>
 
             <div class="poster-preview__grid">
               <div class="poster-mini">
@@ -487,8 +576,8 @@ export function getSlides(wrapped, state = {}) {
                 <strong class="mono-num">${fmtInt(wrapped.totals.distanceKm)} km</strong>
               </div>
               <div class="poster-mini">
-                <span>PEAK CTL</span>
-                <strong class="mono-num">${wrapped.fitness.peakCtl}</strong>
+                <span>${isTeam ? 'TAHOUN TÝMU' : 'PEAK CTL'}</span>
+                <strong class="mono-num">${isTeam ? escapeHtml(wrapped.team.awards.topHours?.name || '—') : wrapped.fitness.peakCtl}</strong>
               </div>
             </div>
 

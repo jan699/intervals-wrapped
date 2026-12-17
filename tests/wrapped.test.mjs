@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { parseIntervalsCsv } from '../src/parsers/csv.js';
-import { computeWrapped } from '../src/analytics/wrapped.js';
-import { generateDemoDataset } from '../src/data/demo.js';
+import { computeWrapped, computeTeamWrapped } from '../src/analytics/wrapped.js';
+import { generateDemoDataset, generateTeamDemoDataset } from '../src/data/demo.js';
 
 test('parseIntervalsCsv parses standard Intervals.icu snake_case export', () => {
   const csv = [
@@ -61,4 +61,28 @@ test('computeWrapped calculates accurate canoe polo totals, water stats, sports,
   assert.ok(wrapped.records.longestWater, 'should identify longest water session');
   assert.ok(wrapped.equivalents.poloMatches > 200, 'should compute canoe polo match equivalents');
   assert.ok(wrapped.archetype.title.length > 0, 'should assign Czech canoe polo archetype');
+});
+
+test('computeTeamWrapped aggregates team members, leaderboard, awards, and record attribution', () => {
+  const ref = new Date('2026-12-08T12:00:00Z');
+  const teamDemo = generateTeamDemoDataset(ref);
+  const wrapped = computeTeamWrapped(teamDemo.members, {
+    period: 'last365',
+    teamName: teamDemo.teamName,
+    referenceDate: ref,
+    totalRosterCount: teamDemo.totalRosterCount,
+  });
+
+  assert.equal(wrapped.isTeam, true);
+  assert.equal(wrapped.athleteName, 'Kanoepolo Praha');
+  assert.equal(wrapped.team.memberCount, 6);
+  assert.equal(wrapped.team.leaderboard.length, 6);
+  assert.ok(
+    wrapped.team.leaderboard[0].hours >= wrapped.team.leaderboard[1].hours,
+    'leaderboard should be sorted descending by hours'
+  );
+  assert.ok(wrapped.team.awards.topHours?.name, 'should identify top hours teammate');
+  assert.ok(wrapped.team.awards.topWater?.name, 'should identify top water teammate');
+  assert.ok(wrapped.records.longestTime?.athleteName, 'team records should attribute athlete name');
+  assert.ok(wrapped.totals.hours > 800, 'team total hours should aggregate across 6 players');
 });

@@ -262,3 +262,60 @@ export function generateDemoDataset(referenceDate = new Date()) {
     isDemo: true,
   };
 }
+
+/**
+ * Deterministic 6-player canoe polo team demo dataset.
+ */
+export function generateTeamDemoDataset(referenceDate = new Date()) {
+  const roster = [
+    { id: 'team-1', name: 'Honza K.', scale: 1.05, seedShift: 0 },
+    { id: 'team-2', name: 'Klára N.', scale: 0.94, seedShift: 13 },
+    { id: 'team-3', name: 'Matěj S.', scale: 0.88, seedShift: 27 },
+    { id: 'team-4', name: 'Tomáš D.', scale: 0.79, seedShift: 41 },
+    { id: 'team-5', name: 'Bára V.', scale: 0.72, seedShift: 59 },
+    { id: 'team-6', name: 'Ondra P.', scale: 0.64, seedShift: 73 },
+  ];
+
+  const base = generateDemoDataset(referenceDate);
+  const members = roster.map((player, idx) => {
+    const rng = createRng(20261217 + idx * 997);
+    const memberActs = [];
+
+    for (let i = 0; i < base.activities.length; i++) {
+      const src = base.activities[i];
+      // Vary participation rate & duration slightly per teammate
+      if (rng() > player.scale * 0.92) continue;
+
+      const timeFactor = 0.78 + rng() * 0.45 * player.scale;
+      const movingTime = Math.max(900, Math.round(src.moving_time * timeFactor));
+      const dist = src.distance > 0 ? Math.round(src.distance * timeFactor) : 0;
+      const load = Math.max(10, Math.round(src.icu_training_load * timeFactor));
+
+      memberActs.push({
+        ...src,
+        id: `${player.id}-${i}`,
+        moving_time: movingTime,
+        elapsed_time: Math.round(movingTime * 1.06),
+        distance: dist,
+        icu_training_load: load,
+        calories: Math.round(src.calories * timeFactor),
+        _athleteId: player.id,
+        _athleteName: player.name,
+      });
+    }
+
+    return {
+      id: player.id,
+      name: player.name,
+      activities: memberActs,
+    };
+  });
+
+  return {
+    teamName: 'Kanoepolo Praha',
+    members,
+    totalRosterCount: roster.length,
+    isDemo: true,
+  };
+}
+

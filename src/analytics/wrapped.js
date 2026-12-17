@@ -695,6 +695,7 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
           distanceKm: (Number(act.distance) || 0) / 1000,
           elevationM: Number(act.total_elevation_gain) || 0,
           load: Number(act.icu_training_load) || 0,
+          athleteName: act._athleteName || '',
         }
       : null;
 
@@ -759,3 +760,159 @@ export function computeWrapped(rawActivities, rawWellness = [], options = {}) {
     archetype,
   };
 }
+
+function determineTeamArchetype({ waterSharePct, avgHoursPerMember, memberCount, sports }) {
+  const significantSports = sports.filter((s) => s.sharePct >= 8).length;
+
+  if (waterSharePct >= 30) {
+    if (avgHoursPerMember >= 220) {
+      return {
+        title: 'Kanoepolová flotila',
+        subtitle: `${memberCount} pádlerů, jeden neúnavný týmový motor`,
+        description:
+          'Společně jste na vodě i v posilovně odmakali stovky hodin. Taková týmová báze se v zápasech nezapře.',
+        traits: ['Silná flotila', 'Zápasová výdrž', 'Týmový tah'],
+      };
+    }
+    return {
+      title: 'Vodní smečka',
+      subtitle: 'Spolu na vodě, spolu na břehu',
+      description:
+        'Kajak a kanoepolo drží vaši partu pohromadě po celý rok — od zimního bazénu až po letní turnaje.',
+      traits: ['Srdcem na vodě', 'Týmový duch', 'Celoroční voda'],
+    };
+  }
+
+  if (significantSports >= 4) {
+    return {
+      title: 'Multisportovní oddíl',
+      subtitle: 'Tým, který se nezalekne žádné disciplíny',
+      description:
+        'Od vody přes běh a kolo až po sílu a lezení — všestrannost dělá z vašeho týmu partu do každého počasí.',
+      traits: ['Všestranný tým', 'Celoroční forma', 'Odolná parta'],
+    };
+  }
+
+  return {
+    title: 'Železná parta',
+    subtitle: 'Společná dřina, která táhne celý tým nahoru',
+    description:
+      'Když maká celý tým, jde všechno líp. Pravidelnost a týmová motivace vás posouvají každou sezónu dál.',
+    traits: ['Týmová konzistence', 'Vzájemná motivace', 'Silná sezóna'],
+  };
+}
+
+/**
+ * Compute aggregated Team Wrapped from an array of `{ id, name, activities }` members.
+ */
+export function computeTeamWrapped(members, options = {}) {
+  const {
+    period = 'last365',
+    teamName = 'Náš tým',
+    referenceDate = new Date(),
+    totalRosterCount = null,
+  } = options;
+
+  const bounds = getPeriodBounds(period, referenceDate);
+  const allActivities = [];
+  const memberSummaries = [];
+
+  for (const member of members || []) {
+    const valid = (member.activities || [])
+      .filter((a) => {
+        if (!a || !a.start_date_local) return false;
+        const ymd = String(a.start_date_local).slice(0, 10);
+        return ymd >= bounds.oldest && ymd <= bounds.newest;
+      })
+      .map((a) => ({
+        ...a,
+        _athleteId: a._athleteId || member.id,
+        _athleteName: a._athleteName || member.name,
+      }));
+
+    if (valid.length === 0) continue;
+
+    let hours = 0;
+    let waterHours = 0;
+    let distanceKm = 0;
+    let load = 0;
+    const days = new Set();
+
+    for (const act of valid) {
+      const sec = Number(act.moving_time) || Number(act.elapsed_time) || 0;
+      hours += sec / 3600;
+      distanceKm += (Number(act.distance) || 0) / 1000;
+      load += Number(act.icu_training_load) || 0;
+      days.add(String(act.start_date_local).slice(0, 10));
+
+      const meta = normalizeSportMeta(act.type, act.name);
+      if (WATER_SPORT_KEYS.has(meta.key)) {
+        waterHours += sec / 3600;
+      }
+      allActivities.push(act);
+    }
+
+    memberSummaries.push({
+      id: member.id,
+      name: member.name,
+      hours,
+      waterHours,
+      distanceKm,
+      load: Math.round(load),
+      activities: valid.length,
+      activeDays: days.size,
+    });
+  }
+
+  if (allActivities.length === 0 || memberSummaries.length === 0) {
+    throw new Error(
+      `V období „${bounds.label}“ nebyly u členů týmu nalezeny žádné aktivity.`
+    );
+  }
+
+  const base = computeWrapped(allActivities, [], {
+    period,
+    athleteName: teamName,
+    referenceDate,
+  });
+
+  const totalHours = base.totals.hours || 1;
+  const leaderboard = memberSummaries
+    .sort((a, b) => b.hours - a.hours)
+    .map((m) => ({
+      ...m,
+      sharePct: Math.round((m.hours / totalHours) * 100),
+    }));
+
+  const topHours = leaderboard[0] || null;
+  const topWater = [...leaderboard].filter((m) => m.waterHours > 0).sort((a, b) => b.waterHours - a.waterHours)[0] || null;
+  const topDays = [...leaderboard].sort((a, b) => b.activeDays - a.activeDays)[0] || null;
+  const topLoad = [...leaderboard].filter((m) => m.load > 0).sort((a, b) => b.load - a.load)[0] || null;
+
+  const avgHoursPerMember = base.totals.hours / leaderboard.length;
+  const teamArchetype = determineTeamArchetype({
+    waterSharePct: base.water.sharePct,
+    avgHoursPerMember,
+    memberCount: leaderboard.length,
+    sports: base.sports,
+  });
+
+  return {
+    ...base,
+    isTeam: true,
+    archetype: teamArchetype,
+    team: {
+      memberCount: leaderboard.length,
+      totalRosterCount: totalRosterCount || leaderboard.length,
+      avgHoursPerMember,
+      leaderboard,
+      awards: {
+        topHours,
+        topWater,
+        topDays,
+        topLoad,
+      },
+    },
+  };
+}
+

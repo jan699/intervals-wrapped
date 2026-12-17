@@ -3,10 +3,10 @@
  * Connects Setup view (API / CSV / Demo), Analytics engine, Story player, and PNG export.
  */
 
-import { fetchIntervalsData } from './api/intervals.js';
+import { fetchIntervalsData, fetchTeamIntervalsData } from './api/intervals.js';
 import { parseIntervalsCsv } from './parsers/csv.js';
-import { generateDemoDataset } from './data/demo.js';
-import { computeWrapped, getPeriodBounds } from './analytics/wrapped.js';
+import { generateDemoDataset, generateTeamDemoDataset } from './data/demo.js';
+import { computeWrapped, computeTeamWrapped, getPeriodBounds } from './analytics/wrapped.js';
 import { getSlides } from './ui/slides.js';
 import { downloadWrappedPoster } from './ui/poster.js';
 import { logWrappedView } from './api/tracker.js';
@@ -16,6 +16,7 @@ const AUTO_ADVANCE_MS = 7500;
 const state = {
   period: 'last365',
   activeTab: 'api',
+  apiMode: 'personal',
   csvParsed: null,
   wrapped: null,
   slides: [],
@@ -33,6 +34,9 @@ const els = {
   periodSelector: document.getElementById('period-selector'),
   tabButtons: Array.from(document.querySelectorAll('.tab-btn')),
   tabPanels: Array.from(document.querySelectorAll('.tab-panel')),
+  apiModeSwitch: document.getElementById('api-mode-switch'),
+  fieldTeamName: document.getElementById('field-team-name'),
+  inputTeamName: document.getElementById('input-team-name'),
   formApi: document.getElementById('form-api'),
   inputAthleteId: document.getElementById('input-athlete-id'),
   inputApiKey: document.getElementById('input-api-key'),
@@ -44,6 +48,7 @@ const els = {
   csvFileStatus: document.getElementById('csv-file-status'),
   btnLoadCsv: document.getElementById('btn-load-csv'),
   btnLaunchDemo: document.getElementById('btn-launch-demo'),
+  btnLaunchTeamDemo: document.getElementById('btn-launch-team-demo'),
   btnHeaderDemo: document.getElementById('btn-header-demo'),
   setupError: document.getElementById('setup-error'),
 
@@ -114,13 +119,30 @@ els.tabButtons.forEach((btn) => {
   });
 });
 
+if (els.apiModeSwitch) {
+  els.apiModeSwitch.addEventListener('click', (e) => {
+    const btn = e.target.closest('.mode-btn');
+    if (!btn) return;
+    state.apiMode = btn.dataset.mode;
+    els.apiModeSwitch.querySelectorAll('.mode-btn').forEach((b) => {
+      b.classList.toggle('is-active', b === btn);
+    });
+    const isTeamMode = state.apiMode === 'team';
+    els.fieldTeamName.hidden = !isTeamMode;
+    els.btnLoadApi.textContent = isTeamMode
+      ? 'Načíst data týmu a spustit Wrapped'
+      : 'Načíst data a spustit Wrapped';
+    showError('');
+  });
+}
+
 els.btnToggleKey.addEventListener('click', () => {
   const isPass = els.inputApiKey.type === 'password';
   els.inputApiKey.type = isPass ? 'text' : 'password';
   els.btnToggleKey.textContent = isPass ? 'Skrýt' : 'Zobrazit';
 });
 
-// API Form Submit
+// API Form Submit (Personal or Team)
 els.formApi.addEventListener('submit', async (e) => {
   e.preventDefault();
   showError('');
@@ -128,34 +150,68 @@ els.formApi.addEventListener('submit', async (e) => {
   const apiKey = els.inputApiKey.value.trim();
   const athleteId = els.inputAthleteId.value.trim() || '0';
   const bounds = getPeriodBounds(state.period);
+  const isTeamMode = state.apiMode === 'team';
 
   els.btnLoadApi.disabled = true;
-  els.btnLoadApi.textContent = 'Načítám data z Intervals.icu…';
+  els.btnLoadApi.textContent = isTeamMode
+    ? 'Načítám seznam sledovaných…'
+    : 'Načítám data z Intervals.icu…';
 
   try {
-    const res = await fetchIntervalsData({
-      athleteId,
-      apiKey,
-      oldest: bounds.oldest,
-      newest: bounds.newest,
-    });
+    if (isTeamMode) {
+      const teamName = els.inputTeamName.value.trim();
+      const res = await fetchTeamIntervalsData({
+        athleteId,
+        apiKey,
+        oldest: bounds.oldest,
+        newest: bounds.newest,
+        teamName,
+        onProgress: ({ stage, loaded, total }) => {
+          if (stage === 'activities' && total > 0) {
+            els.btnLoadApi.textContent = `Načítám data týmu (${loaded} / ${total})…`;
+          }
+        },
+      });
 
-    const wrapped = computeWrapped(res.activities, res.wellness, {
-      period: state.period,
-      athleteName: res.athleteName,
-    });
+      const wrapped = computeTeamWrapped(res.members, {
+        period: state.period,
+        teamName: res.teamName,
+        totalRosterCount: res.totalRosterCount,
+      });
 
-    startStory(wrapped, 'api');
-    if (res.omittedStravaCount > 0) {
-      showToast(
-        `Pozn.: ${res.omittedStravaCount} aktivit ze Stravy nebylo v API (zkus CSV export).`
-      );
+      startStory(wrapped, 'api-team');
+      if (res.skippedMembers.length > 0) {
+        showToast(
+          `Načteno ${res.members.length} z ${res.totalRosterCount} sledovaných (ostatní bez dat v API).`
+        );
+      }
+    } else {
+      const res = await fetchIntervalsData({
+        athleteId,
+        apiKey,
+        oldest: bounds.oldest,
+        newest: bounds.newest,
+      });
+
+      const wrapped = computeWrapped(res.activities, res.wellness, {
+        period: state.period,
+        athleteName: res.athleteName,
+      });
+
+      startStory(wrapped, 'api');
+      if (res.omittedStravaCount > 0) {
+        showToast(
+          `Pozn.: ${res.omittedStravaCount} aktivit ze Stravy nebylo v API (zkus CSV export).`
+        );
+      }
     }
   } catch (err) {
     showError(err instanceof Error ? err.message : String(err));
   } finally {
     els.btnLoadApi.disabled = false;
-    els.btnLoadApi.textContent = 'Načíst data a spustit Wrapped';
+    els.btnLoadApi.textContent = isTeamMode
+      ? 'Načíst data týmu a spustit Wrapped'
+      : 'Načíst data a spustit Wrapped';
   }
 });
 
@@ -220,7 +276,7 @@ els.btnLoadCsv.addEventListener('click', () => {
   }
 });
 
-// Demo Launch
+// Demo Launches (Personal & Team)
 function launchDemo() {
   showError('');
   const demo = generateDemoDataset();
@@ -231,7 +287,21 @@ function launchDemo() {
   startStory(wrapped, 'demo');
 }
 
+function launchTeamDemo() {
+  showError('');
+  const demo = generateTeamDemoDataset();
+  const wrapped = computeTeamWrapped(demo.members, {
+    period: 'last365',
+    teamName: demo.teamName,
+    totalRosterCount: demo.totalRosterCount,
+  });
+  startStory(wrapped, 'demo');
+}
+
 els.btnLaunchDemo.addEventListener('click', launchDemo);
+if (els.btnLaunchTeamDemo) {
+  els.btnLaunchTeamDemo.addEventListener('click', launchTeamDemo);
+}
 els.btnHeaderDemo.addEventListener('click', launchDemo);
 
 /* ==========================================================================

@@ -95,6 +95,32 @@
             <!-- TAB: API -->
             <form id="form-api" class="tab-panel is-active" data-panel="api">
               <div class="field">
+                <label class="field-label">REŽIM PŘEHLEDU</label>
+                <div class="mode-switch" id="api-mode-switch" role="radiogroup" aria-label="Osobní nebo týmový wrap">
+                  <button type="button" class="mode-btn is-active" data-mode="personal">
+                    Můj osobní Wrap
+                  </button>
+                  <button type="button" class="mode-btn" data-mode="team">
+                    Týmový Wrap (sledovaní)
+                  </button>
+                </div>
+              </div>
+
+              <div class="field" id="field-team-name" hidden>
+                <label for="input-team-name" class="field-label">NÁZEV TÝMU (VOLITELNÉ)</label>
+                <input
+                  id="input-team-name"
+                  type="text"
+                  class="text-input"
+                  placeholder="Např. Kanoepolo Praha"
+                  autocomplete="off"
+                />
+                <p class="field-hint">
+                  Stáhne data všech sportovců, které v Intervals.icu sleduješ (nebo trénuješ), včetně tvých vlastních.
+                </p>
+              </div>
+
+              <div class="field">
                 <label for="input-athlete-id" class="field-label">ATHLETE ID (VOLITELNÉ)</label>
                 <input
                   id="input-athlete-id"
@@ -193,9 +219,14 @@
                   Kompletní 365denní tréninkový rok kanoepolisty – kajak na vodě i v bazénu, turnaje, posilovna, běh, kolo, bouldering i jóga, včetně křivky kondice CTL a rekordů.
                 </p>
               </div>
-              <button type="button" id="btn-launch-demo" class="btn btn--primary btn--full">
-                Spustit Demo Wrapped
-              </button>
+              <div class="demo-actions">
+                <button type="button" id="btn-launch-demo" class="btn btn--primary btn--full">
+                  Spustit osobní Demo Wrapped
+                </button>
+                <button type="button" id="btn-launch-team-demo" class="btn btn--subtle btn--full">
+                  Spustit Týmový Demo Wrapped (6 hráčů)
+                </button>
+              </div>
             </div>
 
             <div id="setup-error" class="alert-box" role="alert" hidden></div>

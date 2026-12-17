@@ -14,10 +14,17 @@ export function logWrappedView(wrapped, source) {
   // Demo režim do tabulky neposíláme, ať tam máš jen reálné lidi
   if (source === 'demo') return;
 
+  const sourceLabel =
+    source === 'api-team'
+      ? `API (Tým: ${wrapped.team?.memberCount || '?'} členů)`
+      : source === 'api'
+        ? 'API'
+        : 'CSV';
+
   const payload = {
     timestamp: new Date().toISOString(),
     athleteName: wrapped.athleteName || 'Neznámý sportovec',
-    source: source === 'api' ? 'API' : 'CSV',
+    source: sourceLabel,
     period: wrapped.periodLabel || '',
     archetype: wrapped.archetype?.title || '',
     hours: Math.round(wrapped.totals?.hours || 0),
