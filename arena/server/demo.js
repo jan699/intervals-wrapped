@@ -125,6 +125,18 @@ const RUN_WORKOUTS = [
   { type: 'TrailRun', name: 'Lesní výběh na kondici', minMin: 45, maxMin: 70, kmPerHr: 9.8, loadPerHr: 64 },
 ];
 
+const NORDIC_WORKOUTS = [
+  { type: 'NordicSki', name: 'Běžky – klasika na horách', minMin: 60, maxMin: 105, kmPerHr: 13.5, loadPerHr: 66 },
+  { type: 'NordicSki', name: 'Běžky – skate vytrvalost', minMin: 50, maxMin: 85, kmPerHr: 15.2, loadPerHr: 72 },
+];
+
+function formatStartTimestamp(dateStr, totalMinutes) {
+  const clamped = Math.max(360, Math.min(22 * 60, Math.round(totalMinutes)));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${dateStr}T${hh}:${mm}:00`;
+}
+
 export function createDemoRoom(referenceDate = new Date()) {
   const days = 95;
   const end = new Date(
@@ -144,13 +156,14 @@ export function createDemoRoom(referenceDate = new Date()) {
       const d = new Date(end);
       d.setDate(d.getDate() - offset);
       const dateStr = formatIsoDate(d);
+      const dow = d.getDay();
       const progressRatio = (days - offset) / days;
       // Gentle sinusoidal training block wave so players overtake each other naturally
       const wave = 0.78 + 0.44 * Math.sin((progressRatio + spec.surgePhase) * Math.PI * 2.4);
 
       let dailyLoad = 0;
 
-      const maybeAdd = (rate, list) => {
+      const maybeAdd = (rate, list, baseStartMin) => {
         if (rand() < rate * wave) {
           const tpl = list[Math.floor(rand() * list.length)];
           const mins = tpl.minMin + rand() * (tpl.maxMin - tpl.minMin);
@@ -159,9 +172,16 @@ export function createDemoRoom(referenceDate = new Date()) {
           const distance = Math.round(hours * tpl.kmPerHr * 1000 * (0.9 + rand() * 0.2));
           dailyLoad += load;
 
+          // Shared team windows on Tue/Thu evening (water) and Sat morning (ride/nordic), varied otherwise
+          const startMin =
+            baseStartMin !== null
+              ? baseStartMin + (rand() - 0.5) * 18
+              : 7 * 60 + Math.floor(rand() * 13) * 55;
+
           activities.push({
             id: `${spec.id}-${dateStr}-${tpl.type}-${activities.length}`,
             date: dateStr,
+            start_date_local: formatStartTimestamp(dateStr, startMin),
             type: tpl.type,
             name: tpl.name,
             layer: classifySportLayer(tpl.type, tpl.name),
@@ -173,10 +193,11 @@ export function createDemoRoom(referenceDate = new Date()) {
         }
       };
 
-      maybeAdd(spec.waterRate, WATER_WORKOUTS);
-      maybeAdd(spec.cyclingRate, CYCLING_WORKOUTS);
-      maybeAdd(spec.strengthRate, STRENGTH_WORKOUTS);
-      maybeAdd(spec.runRate, RUN_WORKOUTS);
+      maybeAdd(spec.waterRate, WATER_WORKOUTS, dow === 2 || dow === 4 ? 18 * 60 : null);
+      maybeAdd(spec.cyclingRate, CYCLING_WORKOUTS, dow === 6 ? 9 * 60 + 30 : null);
+      maybeAdd(spec.strengthRate, STRENGTH_WORKOUTS, dow === 1 || dow === 3 ? 17 * 60 + 30 : null);
+      maybeAdd(spec.runRate, RUN_WORKOUTS, null);
+      maybeAdd(0.08, NORDIC_WORKOUTS, dow === 0 ? 10 * 60 : null);
 
       // Exponentially weighted moving averages (standard Banister CTL=42d, ATL=7d)
       ctl = ctl + (dailyLoad - ctl) / 42;

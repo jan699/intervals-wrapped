@@ -6,6 +6,7 @@ import {
   formatShortDate,
 } from './format.js';
 import { RaceCanvas } from './raceCanvas.js';
+import { StatsView } from './statsView.js';
 
 const COLOR_OPTIONS = [
   '#0EA5E9',
@@ -160,8 +161,17 @@ const els = {
   mainNavTabs: document.querySelectorAll('.main-nav-tab'),
   navDecisionsBadge: document.getElementById('navDecisionsBadge'),
   viewRace: document.getElementById('view-race'),
+  viewStats: document.getElementById('view-stats'),
   viewDecisions: document.getElementById('view-decisions'),
   viewPlan: document.getElementById('view-plan'),
+  statsLayerSelect: document.getElementById('statsLayerSelect'),
+  statsPeriodBtns: document.querySelectorAll('#statsPeriodGroup .seg-btn'),
+  statsPieMetricSelect: document.getElementById('statsPieMetricSelect'),
+  statsPieContainer: document.getElementById('statsPieContainer'),
+  statsCurveModeBtns: document.querySelectorAll('#statsCurveModeGroup .seg-btn'),
+  statsCurvesContainer: document.getElementById('statsCurvesContainer'),
+  statsBuddyPlayerFilter: document.getElementById('statsBuddyPlayerFilter'),
+  statsBuddiesContainer: document.getElementById('statsBuddiesContainer'),
   layerDropdown: document.getElementById('layerDropdown'),
   layerDropdownBtn: document.getElementById('layerDropdownBtn'),
   layerDropdownMenu: document.getElementById('layerDropdownMenu'),
@@ -274,6 +284,11 @@ const raceCanvas = new RaceCanvas(els.raceCanvas, {
   onSelectPlayer: (playerId) => openPlayerDrawer(playerId),
 });
 
+const statsView = new StatsView(els, {
+  onSelectPlayer: (playerId) => openPlayerDrawer(playerId),
+  getDevicePlayer: () => getResolvedDevicePlayer(),
+});
+
 let toastTimer = null;
 function showToast(message) {
   els.toast.textContent = message;
@@ -331,6 +346,7 @@ async function loadRaceSnapshot({ keepFrame = false } = {}) {
     renderTeamPlan();
     renderQuestsBoard();
     renderCurrentFrame();
+    statsView.update(data);
     maybePromptDeviceIdentity();
     maybeAutoSyncRoom();
   } catch (err) {
@@ -2059,7 +2075,7 @@ if (els.headerMenuBtn && els.headerMenuDropdown) {
 }
 
 function switchMainTab(tabName) {
-  const valid = ['race', 'decisions', 'plan'].includes(tabName) ? tabName : 'race';
+  const valid = ['race', 'stats', 'decisions', 'plan'].includes(tabName) ? tabName : 'race';
   state.activeTab = valid;
 
   els.mainNavTabs.forEach((btn) => {
@@ -2069,11 +2085,14 @@ function switchMainTab(tabName) {
   });
 
   if (els.viewRace) els.viewRace.hidden = valid !== 'race';
+  if (els.viewStats) els.viewStats.hidden = valid !== 'stats';
   if (els.viewDecisions) els.viewDecisions.hidden = valid !== 'decisions';
   if (els.viewPlan) els.viewPlan.hidden = valid !== 'plan';
 
   if (valid === 'race' && state.snapshot) {
     requestAnimationFrame(() => renderCurrentFrame());
+  } else if (valid === 'stats' && state.snapshot) {
+    statsView.update(state.snapshot);
   }
 }
 
@@ -2103,7 +2122,19 @@ function switchLayer(targetLayer) {
   if (els.layerDropdownSwatch) {
     els.layerDropdownSwatch.style.setProperty('--swatch', LAYER_ACCENTS[targetLayer] || LAYER_ACCENTS.all);
   }
+  if (els.statsLayerSelect) {
+    els.statsLayerSelect.value = targetLayer;
+  }
   setLayerDropdownOpen(false);
+  loadRaceSnapshot();
+}
+
+function switchPeriod(targetPeriod) {
+  state.period = targetPeriod;
+  els.periodBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.period === targetPeriod));
+  if (els.statsPeriodBtns) {
+    els.statsPeriodBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.period === targetPeriod));
+  }
   loadRaceSnapshot();
 }
 
@@ -2131,6 +2162,12 @@ els.layerTabs.forEach((tab) => {
   tab.addEventListener('click', () => switchLayer(tab.dataset.layer));
 });
 
+if (els.statsLayerSelect) {
+  els.statsLayerSelect.addEventListener('change', () => {
+    switchLayer(els.statsLayerSelect.value);
+  });
+}
+
 if (els.planFilterSelect) {
   els.planFilterSelect.addEventListener('change', () => {
     state.planLayer = els.planFilterSelect.value;
@@ -2147,12 +2184,14 @@ if (els.jumpToAllLayerBtn) {
 }
 
 els.periodBtns.forEach((btn) => {
-  btn.addEventListener('click', () => {
-    state.period = btn.dataset.period;
-    els.periodBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
-    loadRaceSnapshot();
-  });
+  btn.addEventListener('click', () => switchPeriod(btn.dataset.period));
 });
+
+if (els.statsPeriodBtns) {
+  els.statsPeriodBtns.forEach((btn) => {
+    btn.addEventListener('click', () => switchPeriod(btn.dataset.period));
+  });
+}
 
 els.metricSelect.addEventListener('change', () => {
   state.metric = els.metricSelect.value;
