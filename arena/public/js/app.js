@@ -25,7 +25,17 @@ const LAYER_ACCENTS = {
   cycling: '#EA580C',
   strength: '#B45309',
   running: '#C83E2B',
+  nordic: '#0891B2',
   all: '#15803D',
+};
+
+const LAYER_LABELS = {
+  all: 'Celkový závod',
+  water: 'Kanoepolo & Kajak',
+  cycling: 'Cyklistika',
+  strength: 'Síla & Posilovna',
+  running: 'Běh',
+  nordic: 'Běžkování',
 };
 
 const AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
@@ -152,7 +162,12 @@ const els = {
   viewRace: document.getElementById('view-race'),
   viewDecisions: document.getElementById('view-decisions'),
   viewPlan: document.getElementById('view-plan'),
-  layerTabs: document.querySelectorAll('.layer-tab'),
+  layerDropdown: document.getElementById('layerDropdown'),
+  layerDropdownBtn: document.getElementById('layerDropdownBtn'),
+  layerDropdownMenu: document.getElementById('layerDropdownMenu'),
+  layerDropdownSwatch: document.getElementById('layerDropdownSwatch'),
+  layerDropdownLabel: document.getElementById('layerDropdownLabel'),
+  layerTabs: document.querySelectorAll('.layer-option'),
   periodBtns: document.querySelectorAll('#periodGroup .seg-btn'),
   metricSelect: document.getElementById('metricSelect'),
   arenaLayerTitle: document.getElementById('arenaLayerTitle'),
@@ -173,7 +188,7 @@ const els = {
   overtakeList: document.getElementById('overtakeList'),
   teamPlanList: document.getElementById('teamPlanList'),
   questsBoard: document.getElementById('questsBoard'),
-  planFilterBtns: document.querySelectorAll('#planFilterGroup .seg-btn'),
+  planFilterSelect: document.getElementById('planFilterSelect'),
   jumpToAllLayerBtn: document.getElementById('jumpToAllLayerBtn'),
   decisionsSection: document.getElementById('decisionsSection'),
   decisionsList: document.getElementById('decisionsList'),
@@ -1193,8 +1208,8 @@ function renderTeamPlan() {
     byDay.get(ev.date).push(ev);
   }
 
-  const layerNames = { water: 'Voda', cycling: 'Kolo', strength: 'Síla', running: 'Běh', other: 'Ostatní' };
-  const layerColors = { water: '#0284C7', cycling: '#EA580C', strength: '#B45309', running: '#C83E2B', other: '#6B7280' };
+  const layerNames = { water: 'Voda', cycling: 'Kolo', strength: 'Síla', running: 'Běh', nordic: 'Běžky', other: 'Ostatní' };
+  const layerColors = { water: '#0284C7', cycling: '#EA580C', strength: '#B45309', running: '#C83E2B', nordic: '#0891B2', other: '#6B7280' };
 
   const normalizePlanKey = (name, layer) =>
     `${layer}:${String(name || '')
@@ -1427,6 +1442,7 @@ function openPlayerDrawer(playerId) {
     { key: 'cycling', label: 'Cyklistika', color: '#EA580C' },
     { key: 'strength', label: 'Síla & Posilovna', color: '#B45309' },
     { key: 'running', label: 'Běh', color: '#C83E2B' },
+    { key: 'nordic', label: 'Běžkování', color: '#0891B2' },
   ];
 
   const layerBarsHtml = layers
@@ -2068,6 +2084,12 @@ els.mainNavTabs.forEach((tab) => {
   });
 });
 
+function setLayerDropdownOpen(open) {
+  if (!els.layerDropdownBtn || !els.layerDropdownMenu) return;
+  els.layerDropdownBtn.setAttribute('aria-expanded', String(Boolean(open)));
+  els.layerDropdownMenu.hidden = !open;
+}
+
 function switchLayer(targetLayer) {
   state.layer = targetLayer;
   els.layerTabs.forEach((t) => {
@@ -2075,20 +2097,46 @@ function switchLayer(targetLayer) {
     t.classList.toggle('is-active', active);
     t.setAttribute('aria-selected', String(active));
   });
+  if (els.layerDropdownLabel) {
+    els.layerDropdownLabel.textContent = LAYER_LABELS[targetLayer] || 'Celkový závod';
+  }
+  if (els.layerDropdownSwatch) {
+    els.layerDropdownSwatch.style.setProperty('--swatch', LAYER_ACCENTS[targetLayer] || LAYER_ACCENTS.all);
+  }
+  setLayerDropdownOpen(false);
   loadRaceSnapshot();
+}
+
+if (els.layerDropdownBtn && els.layerDropdownMenu) {
+  els.layerDropdownBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setLayerDropdownOpen(els.layerDropdownMenu.hidden);
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!els.layerDropdownMenu.hidden && els.layerDropdown && !els.layerDropdown.contains(e.target)) {
+      setLayerDropdownOpen(false);
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !els.layerDropdownMenu.hidden) {
+      setLayerDropdownOpen(false);
+      els.layerDropdownBtn.focus();
+    }
+  });
 }
 
 els.layerTabs.forEach((tab) => {
   tab.addEventListener('click', () => switchLayer(tab.dataset.layer));
 });
 
-els.planFilterBtns.forEach((btn) => {
-  btn.addEventListener('click', () => {
-    state.planLayer = btn.dataset.planLayer;
-    els.planFilterBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+if (els.planFilterSelect) {
+  els.planFilterSelect.addEventListener('change', () => {
+    state.planLayer = els.planFilterSelect.value;
     renderTeamPlan();
   });
-});
+}
 
 if (els.jumpToAllLayerBtn) {
   els.jumpToAllLayerBtn.addEventListener('click', () => {

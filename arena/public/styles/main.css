@@ -15,6 +15,7 @@
   --accent-cycling: #ea580c;
   --accent-strength: #b45309;
   --accent-running: #c83e2b;
+  --accent-nordic: #0891b2;
   --accent-all: #15803d;
   --accent-active: #15803d;
 
@@ -483,50 +484,149 @@ a {
   flex-wrap: wrap;
 }
 
-.layer-tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+.layer-dropdown {
+  position: relative;
+  display: inline-flex;
 }
 
-.layer-tab {
+.layer-dropdown-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 13px;
+  gap: 10px;
+  min-width: 210px;
+  padding: 7px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
+  border: 1.5px solid var(--accent-active);
   background: var(--bg-surface);
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 0.84rem;
-  font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
-.layer-tab:hover {
-  border-color: var(--border-strong);
+.layer-dropdown-btn:hover {
+  background: var(--bg-surface-2);
+}
+
+.layer-dropdown-btn[aria-expanded='true'] {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-active) 16%, transparent);
+}
+
+.layer-dropdown-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+  flex: 1;
+  min-width: 0;
+}
+
+.layer-dropdown-eyebrow {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.layer-dropdown-text strong {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layer-caret {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.layer-dropdown-btn[aria-expanded='true'] .layer-caret {
+  transform: rotate(180deg);
+}
+
+.layer-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 65;
+  min-width: 268px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.layer-dropdown-menu[hidden] {
+  display: none;
+}
+
+.layer-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.layer-option:hover {
+  background: var(--bg-surface-2);
+}
+
+.layer-option.is-active {
+  background: var(--bg-elevated);
+}
+
+.layer-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.layer-option-text strong {
+  font-size: 0.85rem;
+  font-weight: 600;
   color: var(--text-primary);
 }
 
-.layer-tab.is-active {
-  background: var(--accent-active);
-  border-color: var(--accent-active);
-  color: #ffffff;
+.layer-option-text small {
+  font-size: 0.72rem;
+  color: var(--text-muted);
 }
 
-.layer-swatch {
-  width: 9px;
-  height: 9px;
-  border-radius: 3px;
-  background: var(--swatch, var(--accent-active));
+.layer-option-check {
+  color: var(--accent-active);
+  opacity: 0;
   flex-shrink: 0;
 }
 
-.layer-tab.is-active .layer-swatch {
-  background: #ffffff;
+.layer-option.is-active .layer-option-check {
+  opacity: 1;
+}
+
+.layer-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--swatch, var(--accent-active));
+  flex-shrink: 0;
 }
 
 .filter-group {
@@ -2551,15 +2651,17 @@ a {
     padding: 0 4px;
   }
 
-  .layer-tabs {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 4px;
-    -webkit-overflow-scrolling: touch;
+  .layer-dropdown {
+    width: 100%;
   }
 
-  .layer-tab {
-    flex-shrink: 0;
+  .layer-dropdown-btn {
+    width: 100%;
+  }
+
+  .layer-dropdown-menu {
+    width: 100%;
+    min-width: 0;
   }
 
   .arena-panel,

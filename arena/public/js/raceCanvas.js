@@ -247,6 +247,8 @@ export class RaceCanvas {
       this.drawStrengthTrack(ctx, w, h, padLeft, padRight, padTop, padBottom, trackWidth, trackHeight);
     } else if (this.layer === 'running') {
       this.drawRunningTrack(ctx, w, h, padLeft, padRight, padTop, padBottom, trackWidth, trackHeight);
+    } else if (this.layer === 'nordic') {
+      this.drawNordicTrack(ctx, w, h, padLeft, padRight, padTop, padBottom, trackWidth, trackHeight);
     } else {
       this.drawAllRoundTrack(ctx, w, h, padLeft, padRight, padTop, padBottom, trackWidth, trackHeight);
     }
@@ -293,6 +295,8 @@ export class RaceCanvas {
         this.drawStrengthRacer(ctx, x, y, p, st, isSelected || isHovered, unit, isLeader);
       } else if (this.layer === 'running') {
         this.drawRunnerRacer(ctx, x, y, p, st, isSelected || isHovered, unit, isLeader);
+      } else if (this.layer === 'nordic') {
+        this.drawNordicRacer(ctx, x, y, p, st, isSelected || isHovered, unit, isLeader);
       } else {
         this.drawAllRoundRacer(ctx, x, y, p, st, isSelected || isHovered, unit, isLeader);
       }
@@ -528,6 +532,70 @@ export class RaceCanvas {
 
     this.drawPixelFinishLine(ctx, padLeft + trackWidth, padTop - 6, trackHeight + 12, 5);
     this.drawPercentHeaders(ctx, padLeft, padTop, trackWidth, 'MAX', '#92400e', '#475569');
+  }
+
+  drawNordicTrack(ctx, w, h, padLeft, _padRight, padTop, _padBottom, trackWidth, trackHeight) {
+    // Crisp daylight alpine snowbanks at top & bottom
+    this.pRect(ctx, 0, 0, w, h, '#dbeafe');
+    this.pRect(ctx, 0, 0, w, padTop - 10, '#e0f2fe');
+    this.pRect(ctx, 0, padTop + trackHeight + 10, w, h, '#e0f2fe');
+
+    // Scrolling snow-dusted pixel spruce trees along the top & bottom snowbanks
+    const treeShift = Math.floor(this.clock * 14) % 88;
+    const drawPine = (tx, ty) => {
+      this.pRect(ctx, tx + 4, ty - 2, 2, 4, '#78350f');
+      this.pRect(ctx, tx, ty - 6, 10, 4, '#0f766e');
+      this.pRect(ctx, tx + 2, ty - 10, 6, 4, '#115e59');
+      this.pRect(ctx, tx + 4, ty - 12, 2, 2, '#ffffff');
+      this.pRect(ctx, tx + 1, ty - 7, 3, 1, '#f8fafc');
+    };
+    const bottomTreeY = Math.min(h - 4, padTop + trackHeight + 24);
+    for (let x = -treeShift; x < w + 88; x += 88) {
+      drawPine(Math.round(x + 14), 14);
+      if (h - (padTop + trackHeight + 10) >= 14) {
+        drawPine(Math.round(x + 52), bottomTreeY);
+      }
+    }
+
+    // Bright groomed ski trail surface
+    this.pRect(ctx, 0, padTop - 10, w, trackHeight + 20, '#f8fafc');
+    this.pRect(ctx, 0, padTop - 12, w, 3, '#0891b2');
+    this.pRect(ctx, 0, padTop + trackHeight + 9, w, 3, '#0891b2');
+
+    // Parallel groomed classic ski tracks for each lane
+    const laneCount = Math.max(4, this.players.length || 5);
+    const laneH = trackHeight / laneCount;
+    for (let i = 0; i < laneCount; i += 1) {
+      const cy = Math.round(padTop + (i + 0.5) * laneH);
+      if (i % 2 === 1) {
+        this.pRect(ctx, 0, Math.round(padTop + i * laneH), w, Math.round(laneH), '#f1f5f9');
+      }
+      // Double parallel ski grooves
+      this.pRect(ctx, 0, cy + 5, w, 1, '#bae6fd');
+      this.pRect(ctx, 0, cy + 9, w, 1, '#bae6fd');
+    }
+
+    // Subtle animated falling pixel snowflakes
+    for (let i = 0; i < 24; i += 1) {
+      const fx = this.snap(((i * 67 - this.clock * (18 + (i % 3) * 8)) % w + w) % w);
+      const fy = this.snap(((i * 43 + this.clock * (14 + (i % 4) * 5)) % h + h) % h);
+      this.pRect(ctx, fx, fy, 2, 2, '#93c5fd');
+    }
+
+    // Start gate line
+    this.pRect(ctx, padLeft - 2, padTop - 6, 3, trackHeight + 12, '#0891b2');
+
+    // Distance split markers (25%, 50%, 75%)
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const mx = this.snap(padLeft + frac * trackWidth);
+      for (let y = padTop; y < padTop + trackHeight; y += 12) {
+        this.pRect(ctx, mx, y, 2, 6, 'rgba(8, 145, 178, 0.28)');
+      }
+    }
+
+    this.drawPixelFinishLine(ctx, padLeft + trackWidth, padTop - 6, trackHeight + 12, 5);
+    this.drawPixelFlag(ctx, padLeft + trackWidth + 13, padTop - 8, '#0891b2', '#ffffff', 0.4);
+    this.drawPercentHeaders(ctx, padLeft, padTop, trackWidth, 'CIL', '#0e7490', '#1e293b');
   }
 
   drawAllRoundTrack(ctx, w, h, padLeft, _padRight, padTop, _padBottom, trackWidth, trackHeight) {
@@ -903,6 +971,68 @@ export class RaceCanvas {
     }
   }
 
+  drawNordicRacer(ctx, x, y, player, st, highlighted, u, isLeader) {
+    // 4-frame diagonal-stride / double-pole cross-country ski cycle
+    const frame = Math.floor(st.strokePhase * 2.4) % 4;
+    const glideBob = frame === 1 || frame === 3 ? -u * 0.5 : 0;
+
+    // Crisp snow spray particles kicked up on push frames
+    if ((frame === 1 || frame === 3) && Math.random() < 0.34 + st.surge * 0.45) {
+      this.spawnParticle(x - u * 5, y + u * 3.5, -24 - st.surge * 14, -10, '#ffffff', u, 0.36, 18);
+      this.spawnParticle(x - u * 4, y + u * 3, -18, -6, '#bae6fd', Math.max(2, u - 1), 0.32, 16);
+    }
+
+    if (highlighted) {
+      ctx.strokeStyle = '#0891b2';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - u * 8, y - u * 7, u * 16, u * 13);
+    }
+
+    // Crisp blue-tinted snow shadow
+    this.pRect(ctx, x - u * 7, y + u * 4, u * 14, u * 1.4, 'rgba(14, 116, 144, 0.22)');
+
+    // Long pixel cross-country skis (alternating glide offset)
+    const skiShift = frame === 0 ? u * 1.5 : frame === 2 ? -u * 1.5 : 0;
+    // Back ski
+    this.pRect(ctx, x - u * 6.5 - skiShift, y + u * 2.5, u * 13, u * 1.1, '#334155');
+    this.pRect(ctx, x + u * 6 - skiShift, y + u * 1.8, u * 1.5, u * 1.1, '#334155');
+    // Front ski (with curved tip)
+    this.pRect(ctx, x - u * 6 + skiShift, y + u * 3.3, u * 13.5, u * 1.2, '#0f172a');
+    this.pRect(ctx, x + u * 7 + skiShift, y + u * 2.4, u * 1.4, u * 1.2, '#0891b2');
+
+    // Animated legs in ski boots
+    this.pRect(ctx, x - u * 2.5 - skiShift * 0.5, y + u * 1 + glideBob, u * 2, u * 2, '#1e293b');
+    this.pRect(ctx, x + u * 0.8 + skiShift * 0.5, y + u * 1.2 + glideBob, u * 2, u * 2.2, '#111827');
+
+    // Ski pole pushing back (diagonal pixel shaft + snow basket)
+    const poleAngle = frame === 0 || frame === 3 ? -u * 4.5 : -u * 2;
+    this.pRect(ctx, x + u * 2 + poleAngle * 0.3, y - u * 0.5 + glideBob, u * 0.9, u * 1.6, '#475569');
+    this.pRect(ctx, x + u * 0.5 + poleAngle * 0.6, y + u * 1 + glideBob, u * 0.9, u * 1.6, '#475569');
+    this.pRect(ctx, x - u * 1 + poleAngle * 0.9, y + u * 2.5 + glideBob, u * 1.5, u, '#0891b2');
+
+    // Forward-leaning winter racing suit / jacket
+    this.pRect(ctx, x - u * 2.5, y - u * 3 + glideBob, u * 5.8, u * 4.6, '#111827');
+    this.pRect(ctx, x - u * 1.8, y - u * 2.2 + glideBob, u * 4.4, u * 3.2, player.color);
+    this.pRect(ctx, x - u * 1.8, y - u * 0.8 + glideBob, u * 4.4, u * 0.9, '#ffffff');
+
+    // Front arm holding ski pole
+    const armX = frame === 0 || frame === 3 ? x + u * 2.4 : x + u * 0.6;
+    this.pRect(ctx, armX, y - u * 1.2 + glideBob, u * 2.2, u * 1.2, '#111827');
+
+    // Head, ski goggles & winter beanie with pom-pom
+    this.pRect(ctx, x - u * 0.5, y - u * 6 + glideBob, u * 4, u * 3.2, '#111827');
+    this.pRect(ctx, x + u * 0.2, y - u * 5 + glideBob, u * 2.6, u * 2, '#fde68a');
+    // Ski goggles
+    this.pRect(ctx, x + u * 1.5, y - u * 5 + glideBob, u * 1.8, u, '#0284c7');
+    // Beanie + bobbing pom-pom
+    this.pRect(ctx, x - u * 0.5, y - u * 6.2 + glideBob, u * 4, u * 1.3, player.color);
+    this.pRect(ctx, x - u * 1.6, y - u * 6.8 + glideBob + (frame % 2 === 0 ? 0 : -1), u * 1.4, u * 1.4, '#ffffff');
+
+    if (isLeader) {
+      this.drawLeaderCrown(ctx, x + u * 1.5, y - u * 8.4 + glideBob, Math.max(2, u - 0.5));
+    }
+  }
+
   drawAllRoundRacer(ctx, x, y, player, st, highlighted, u, isLeader) {
     const ls = player.layerStats || {};
     const activeColors = [];
@@ -910,6 +1040,7 @@ export class RaceCanvas {
     if ((ls.cycling?.load || 0) > 0) activeColors.push('#fb923c');
     if ((ls.strength?.load || 0) > 0) activeColors.push('#facc15');
     if ((ls.running?.load || 0) > 0) activeColors.push('#f87171');
+    if ((ls.nordic?.load || 0) > 0) activeColors.push('#22d3ee');
     const trailPalette = activeColors.length > 0 ? activeColors : ['#ffffff', player.color];
 
     // 4-frame dynamic athletic stride + subtle bobbing
@@ -991,12 +1122,13 @@ export class RaceCanvas {
       this.drawLeaderCrown(ctx, x + u * 1, y - u * 8.2 + bounce, Math.max(2, u - 0.5));
     }
 
-    // 4 crisp square pixel discipline pips underneath
+    // 5 crisp square pixel discipline pips underneath
     const pips = [
-      { active: (ls.water?.load || 0) > 0, color: '#38bdf8', dx: -12 },
-      { active: (ls.cycling?.load || 0) > 0, color: '#fb923c', dx: -4 },
-      { active: (ls.strength?.load || 0) > 0, color: '#facc15', dx: 4 },
-      { active: (ls.running?.load || 0) > 0, color: '#f87171', dx: 12 },
+      { active: (ls.water?.load || 0) > 0, color: '#38bdf8', dx: -16 },
+      { active: (ls.cycling?.load || 0) > 0, color: '#fb923c', dx: -8 },
+      { active: (ls.strength?.load || 0) > 0, color: '#facc15', dx: 0 },
+      { active: (ls.running?.load || 0) > 0, color: '#f87171', dx: 8 },
+      { active: (ls.nordic?.load || 0) > 0, color: '#22d3ee', dx: 16 },
     ];
     for (const pip of pips) {
       this.pRect(ctx, x + pip.dx - 2, y + u * 5, 5, 5, '#111827');
