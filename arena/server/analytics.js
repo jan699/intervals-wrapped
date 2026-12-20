@@ -31,12 +31,19 @@ export const SPORT_LAYERS = {
     accent: '#C83E2B',
     description: 'Silniční běh, trail, dráha, běžecký pás i výběhy',
   },
+  nordic: {
+    id: 'nordic',
+    label: 'Běžkování',
+    shortLabel: 'Běžky',
+    accent: '#0891B2',
+    description: 'Běžky (klasika i skate), kolečkové lyže a skialp',
+  },
   all: {
     id: 'all',
     label: 'Celkový závod',
     shortLabel: 'Vše',
     accent: '#15803D',
-    description: 'Kombinace všech sportů (voda, kolo, síla, běh a ostatní)',
+    description: 'Kombinace všech sportů (voda, kolo, síla, běh, běžky a ostatní)',
   },
 };
 
@@ -76,6 +83,14 @@ const RUNNING_TYPES = new Set([
   'Treadmill',
 ]);
 
+const NORDIC_TYPES = new Set([
+  'NordicSki',
+  'CrossCountrySki',
+  'RollerSki',
+  'BackcountrySki',
+  'Snowshoe',
+]);
+
 const STRENGTH_TYPES = new Set([
   'WeightTraining',
   'Crossfit',
@@ -97,7 +112,7 @@ function normalizeText(str) {
 
 /**
  * Classifies an Intervals.icu activity or planned event into one of the primary race layers:
- * 'water' | 'cycling' | 'strength' | 'running' | 'other'
+ * 'water' | 'cycling' | 'strength' | 'running' | 'nordic' | 'other'
  */
 export function classifySportLayer(rawType, rawName = '', rawDescription = '') {
   const type = String(rawType || '').trim();
@@ -118,6 +133,16 @@ export function classifySportLayer(rawType, rawName = '', rawDescription = '') {
     /zwift|cyklo|silnicka|trenazer|na\s*kole/.test(textNorm)
   ) {
     return 'cycling';
+  }
+
+  if (
+    NORDIC_TYPES.has(type) ||
+    /nordic|crosscountry|rollerski|backcountryski|xcski/.test(typeNorm) ||
+    /\bbezk|bezkov|\bskialp\b|koleckove\s*lyze|nordic\s*ski|cross\s*country\s*ski|xc\s*ski/.test(
+      textNorm
+    )
+  ) {
+    return 'nordic';
   }
 
   if (
@@ -443,6 +468,7 @@ export function buildRaceSnapshot(room, options = {}) {
       cycling: { load: 0, time: 0, distance: 0, sessions: 0 },
       strength: { load: 0, time: 0, distance: 0, sessions: 0 },
       running: { load: 0, time: 0, distance: 0, sessions: 0 },
+      nordic: { load: 0, time: 0, distance: 0, sessions: 0 },
       other: { load: 0, time: 0, distance: 0, sessions: 0 },
       all: { load: 0, time: 0, distance: 0, sessions: 0 },
     };
@@ -570,7 +596,7 @@ export function buildRaceSnapshot(room, options = {}) {
       }));
 
     // Dominant sport layer
-    const dominantLayer = ['water', 'cycling', 'strength', 'running'].reduce(
+    const dominantLayer = ['water', 'cycling', 'strength', 'running', 'nordic'].reduce(
       (best, key) => (layerStats[key].load > layerStats[best].load ? key : best),
       'water'
     );
@@ -614,6 +640,12 @@ export function buildRaceSnapshot(room, options = {}) {
           time: Math.round(layerStats.running.time * 10) / 10,
           distance: Math.round(layerStats.running.distance * 10) / 10,
           sessions: layerStats.running.sessions,
+        },
+        nordic: {
+          load: Math.round(layerStats.nordic.load),
+          time: Math.round(layerStats.nordic.time * 10) / 10,
+          distance: Math.round(layerStats.nordic.distance * 10) / 10,
+          sessions: layerStats.nordic.sessions,
         },
         all: {
           load: Math.round(layerStats.all.load),

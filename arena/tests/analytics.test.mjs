@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildRaceSnapshot, classifySportLayer } from '../server/analytics.js';
 import { parseIntervalsCsv } from '../server/intervals.js';
 
-test('classifySportLayer maps canoe polo, cycling, strength, and running accurately', () => {
+test('classifySportLayer maps canoe polo, cycling, strength, running, and nordic accurately', () => {
   assert.equal(classifySportLayer('Kayaking', 'Sprinty'), 'water');
   assert.equal(classifySportLayer('CanoePolo', 'Zápas'), 'water');
   assert.equal(classifySportLayer('Workout', 'Trénink kanoepolo v hale'), 'water');
@@ -14,6 +14,10 @@ test('classifySportLayer maps canoe polo, cycling, strength, and running accurat
   assert.equal(classifySportLayer('Run', 'Běh'), 'running');
   assert.equal(classifySportLayer('TrailRun', 'Lesní okruh'), 'running');
   assert.equal(classifySportLayer('Other', 'Ranní výklus'), 'running');
+  assert.equal(classifySportLayer('NordicSki', 'Jizerská 50'), 'nordic');
+  assert.equal(classifySportLayer('RollerSki', 'Kolečkové lyže'), 'nordic');
+  assert.equal(classifySportLayer('Other', 'Běžky klasika na Bedřichově'), 'nordic');
+  assert.equal(classifySportLayer('Workout', 'Běžkování skate 18 km'), 'nordic');
   assert.equal(classifySportLayer('Swim', 'Plavání'), 'other');
 });
 
