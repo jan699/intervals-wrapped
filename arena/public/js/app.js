@@ -7,6 +7,7 @@ import {
 } from './format.js';
 import { RaceCanvas } from './raceCanvas.js';
 import { StatsView } from './statsView.js';
+import { generateShareCard } from './shareCard.js';
 
 const COLOR_OPTIONS = [
   '#0EA5E9',
@@ -172,6 +173,23 @@ const els = {
   statsCurvesContainer: document.getElementById('statsCurvesContainer'),
   statsBuddyPlayerFilter: document.getElementById('statsBuddyPlayerFilter'),
   statsBuddiesContainer: document.getElementById('statsBuddiesContainer'),
+  statsHeatmapPlayerSelect: document.getElementById('statsHeatmapPlayerSelect'),
+  statsHeatmapContainer: document.getElementById('statsHeatmapContainer'),
+  statsFormContainer: document.getElementById('statsFormContainer'),
+  statsDuelPlayerA: document.getElementById('statsDuelPlayerA'),
+  statsDuelPlayerB: document.getElementById('statsDuelPlayerB'),
+  statsDuelSwapBtn: document.getElementById('statsDuelSwapBtn'),
+  statsDuelContainer: document.getElementById('statsDuelContainer'),
+  openShareCardBtn: document.getElementById('openShareCardBtn'),
+  openShareCardMenuBtn: document.getElementById('openShareCardMenuBtn'),
+  installPwaBtn: document.getElementById('installPwaBtn'),
+  shareCardModalBackdrop: document.getElementById('shareCardModalBackdrop'),
+  closeShareCardModalBtn: document.getElementById('closeShareCardModalBtn'),
+  shareCardModeBtns: document.querySelectorAll('#shareCardModeGroup .seg-btn'),
+  shareCardDownloadBtn: document.getElementById('shareCardDownloadBtn'),
+  shareCardCopyBtn: document.getElementById('shareCardCopyBtn'),
+  shareCardNativeShareBtn: document.getElementById('shareCardNativeShareBtn'),
+  shareCardPreviewImg: document.getElementById('shareCardPreviewImg'),
   layerDropdown: document.getElementById('layerDropdown'),
   layerDropdownBtn: document.getElementById('layerDropdownBtn'),
   layerDropdownMenu: document.getElementById('layerDropdownMenu'),
@@ -2687,6 +2705,154 @@ if (els.adminDeleteRoomBtn) {
   });
 }
 
+/* ==================== SHARE RESULT CARD (PNG) ==================== */
+let currentShareCard = null;
+let currentShareCardMode = 'standings';
+
+function closeShareCardModal() {
+  if (els.shareCardModalBackdrop) els.shareCardModalBackdrop.hidden = true;
+}
+
+async function renderShareCardPreview() {
+  if (!state.snapshot || !els.shareCardPreviewImg) return;
+  try {
+    currentShareCard = await generateShareCard(state.snapshot, { mode: currentShareCardMode });
+    els.shareCardPreviewImg.src = currentShareCard.dataUrl;
+
+    if (els.shareCardNativeShareBtn) {
+      const canShareFiles =
+        typeof navigator.canShare === 'function' &&
+        typeof File === 'function' &&
+        navigator.canShare({
+          files: [new File([currentShareCard.blob], currentShareCard.filename, { type: 'image/png' })],
+        });
+      els.shareCardNativeShareBtn.hidden = !canShareFiles;
+    }
+  } catch (err) {
+    showToast(err.message || 'Nepodařilo se vygenerovat kartu.');
+  }
+}
+
+async function openShareCardModal() {
+  if (!state.snapshot) {
+    showToast('Nejprve načti data místnosti.');
+    return;
+  }
+  closeHeaderMenu();
+  if (els.shareCardModalBackdrop) els.shareCardModalBackdrop.hidden = false;
+  await renderShareCardPreview();
+}
+
+if (els.openShareCardBtn) {
+  els.openShareCardBtn.addEventListener('click', openShareCardModal);
+}
+if (els.openShareCardMenuBtn) {
+  els.openShareCardMenuBtn.addEventListener('click', openShareCardModal);
+}
+if (els.closeShareCardModalBtn) {
+  els.closeShareCardModalBtn.addEventListener('click', closeShareCardModal);
+}
+if (els.shareCardModalBackdrop) {
+  els.shareCardModalBackdrop.addEventListener('click', (e) => {
+    if (e.target === els.shareCardModalBackdrop) closeShareCardModal();
+  });
+}
+
+if (els.shareCardModeBtns) {
+  els.shareCardModeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentShareCardMode = btn.dataset.cardMode || 'standings';
+      els.shareCardModeBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+      renderShareCardPreview();
+    });
+  });
+}
+
+if (els.shareCardDownloadBtn) {
+  els.shareCardDownloadBtn.addEventListener('click', () => {
+    if (!currentShareCard) return;
+    const a = document.createElement('a');
+    a.href = currentShareCard.dataUrl;
+    a.download = currentShareCard.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('Karta výsledků byla stažena jako PNG.');
+  });
+}
+
+if (els.shareCardCopyBtn) {
+  els.shareCardCopyBtn.addEventListener('click', async () => {
+    if (!currentShareCard) return;
+    try {
+      if (navigator.clipboard && typeof window.ClipboardItem === 'function') {
+        await navigator.clipboard.write([
+          new window.ClipboardItem({ 'image/png': currentShareCard.blob }),
+        ]);
+        showToast('Obrázek zkopírován do schránky – stačí vložit (Ctrl+V) do chatu!');
+      } else {
+        showToast('Tvůj prohlížeč nepodporuje kopírování obrázků – použij Stáhnout PNG.');
+      }
+    } catch {
+      showToast('Kopírování selhalo – použij Stáhnout PNG.');
+    }
+  });
+}
+
+if (els.shareCardNativeShareBtn) {
+  els.shareCardNativeShareBtn.addEventListener('click', async () => {
+    if (!currentShareCard || typeof navigator.share !== 'function') return;
+    try {
+      const file = new File([currentShareCard.blob], currentShareCard.filename, { type: 'image/png' });
+      await navigator.share({
+        title: `Intervals Arena – ${state.snapshot?.room?.name || 'Výsledky'}`,
+        files: [file],
+      });
+    } catch {
+      // user cancelled share sheet
+    }
+  });
+}
+
+/* ==================== PWA INSTALL & SERVICE WORKER ==================== */
+let deferredInstallPrompt = null;
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (els.installPwaBtn) {
+    els.installPwaBtn.hidden = false;
+  }
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  if (els.installPwaBtn) {
+    els.installPwaBtn.hidden = true;
+  }
+  showToast('Intervals Arena byla přidána na plochu!');
+});
+
+if (els.installPwaBtn) {
+  els.installPwaBtn.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    const { outcome } = await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    if (outcome === 'accepted') {
+      els.installPwaBtn.hidden = true;
+    }
+  });
+}
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      // Service worker registration is optional
+    });
+  });
+}
+
 els.closeDrawerBtn.addEventListener('click', closePlayerDrawer);
 els.playerDrawerBackdrop.addEventListener('click', (e) => {
   if (e.target === els.playerDrawerBackdrop) closePlayerDrawer();
@@ -2700,6 +2866,7 @@ document.addEventListener('keydown', (e) => {
     closeIdentityModal();
     closeAdminModal();
     closeInviteModal();
+    closeShareCardModal();
     els.roomModalBackdrop.hidden = true;
   }
 });

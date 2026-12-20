@@ -22,6 +22,7 @@ const MIME_TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -78,9 +79,11 @@ function serveStaticFile(reqPath, res) {
   fs.stat(resolved, (err, stat) => {
     const fileToServe = !err && stat.isFile() ? resolved : path.join(PUBLIC_DIR, 'index.html');
     const ext = path.extname(fileToServe).toLowerCase();
+    const base = path.basename(fileToServe).toLowerCase();
+    const noCache = ext === '.html' || ext === '.webmanifest' || base === 'sw.js';
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300',
+      'Cache-Control': noCache ? 'no-cache' : 'public, max-age=300',
     });
     fs.createReadStream(fileToServe).pipe(res);
   });
