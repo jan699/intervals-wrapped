@@ -381,8 +381,181 @@ test('prepended player answer in Intervals.icu event description is stripped fro
   assert.equal(dec.coachControl, 'B je správně.');
 });
 
+test('buildRaceSnapshot stats computes TSS curves over time and training buddies with optional km', () => {
+  const room = {
+    code: 'STATS-1',
+    name: 'Stats Squad',
+    createdAt: '2026-12-01T00:00:00Z',
+    players: [
+      {
+        id: 'p1',
+        name: 'Honza',
+        capNumber: '1',
+        color: '#0EA5E9',
+        activities: [
+          // Shared canoe polo at 18:00 (no km recorded by Honza!)
+          {
+            id: 'a1',
+            date: '2026-12-10',
+            start_date_local: '2026-12-10T18:00:00',
+            type: 'CanoePolo',
+            name: 'Polo hala',
+            moving_time: 5400,
+            distance: 0,
+            icu_training_load: 80,
+          },
+          // Shared ride with km recorded by both
+          {
+            id: 'a2',
+            date: '2026-12-12',
+            start_date_local: '2026-12-12T09:30:00',
+            type: 'Ride',
+            name: 'Švih',
+            moving_time: 7200,
+            distance: 58000,
+            icu_training_load: 110,
+          },
+          // Different time of day (morning run vs evening run by p2) -> should NOT match
+          {
+            id: 'a3',
+            date: '2026-12-13',
+            start_date_local: '2026-12-13T07:00:00',
+            type: 'Run',
+            name: 'Ranní běh',
+            moving_time: 2400,
+            distance: 8000,
+            icu_training_load: 50,
+          },
+          // Rozhodování decision item -> should NOT count as shared training
+          {
+            id: 'a4',
+            date: '2026-12-14',
+            start_date_local: '2026-12-14T12:00:00',
+            type: 'Other',
+            name: 'Rozhodování | Taktika',
+            moving_time: 600,
+            distance: 0,
+            icu_training_load: 0,
+          },
+          // Legacy workout without HH:MM timestamp -> fallback match on same day & duration
+          {
+            id: 'a5',
+            date: '2026-12-15',
+            type: 'WeightTraining',
+            name: 'Posilovna',
+            moving_time: 3600,
+            distance: 0,
+            icu_training_load: 45,
+          },
+        ],
+      },
+      {
+        id: 'p2',
+        name: 'Petr',
+        capNumber: '4',
+        color: '#EA580C',
+        activities: [
+          // Shared canoe polo at 18:10 (Petr had GPS on with 5.4 km, Honza 0 km -> MUST still match!)
+          {
+            id: 'b1',
+            date: '2026-12-10',
+            start_date_local: '2026-12-10T18:10:00',
+            type: 'Kayaking',
+            name: 'Kanoepolo trénink',
+            moving_time: 5100,
+            distance: 5400,
+            icu_training_load: 76,
+          },
+          // Shared ride with similar km (56.5 km)
+          {
+            id: 'b2',
+            date: '2026-12-12',
+            start_date_local: '2026-12-12T09:20:00',
+            type: 'Ride',
+            name: 'Sobotní kolo',
+            moving_time: 7000,
+            distance: 56500,
+            icu_training_load: 102,
+          },
+          // Evening run at 19:00 -> far from Honza's 07:00 run -> must NOT match
+          {
+            id: 'b3',
+            date: '2026-12-13',
+            start_date_local: '2026-12-13T19:00:00',
+            type: 'Run',
+            name: 'Večerní běh',
+            moving_time: 2400,
+            distance: 8000,
+            icu_training_load: 48,
+          },
+          // Same Rozhodování -> ignored
+          {
+            id: 'b4',
+            date: '2026-12-14',
+            start_date_local: '2026-12-14T12:00:00',
+            type: 'Other',
+            name: 'Rozhodování | Taktika',
+            moving_time: 600,
+            distance: 0,
+            icu_training_load: 0,
+          },
+          // Legacy gym without timestamp, similar duration (55 min vs 60 min) -> matches!
+          {
+            id: 'b5',
+            date: '2026-12-15',
+            type: 'WeightTraining',
+            name: 'Činky',
+            moving_time: 3300,
+            distance: 0,
+            icu_training_load: 42,
+          },
+        ],
+      },
+      {
+        id: 'p3',
+        name: 'Klára',
+        capNumber: '9',
+        color: '#10B981',
+        activities: [
+          // Ride at 09:30 same day as Honza & Petr, but wildly different distance (12 km vs 58 km) -> must NOT match
+          {
+            id: 'c1',
+            date: '2026-12-12',
+            start_date_local: '2026-12-12T09:30:00',
+            type: 'Ride',
+            name: 'Krátký výlet',
+            moving_time: 6000,
+            distance: 12000,
+            icu_training_load: 40,
+          },
+        ],
+      },
+    ],
+  };
 
+  const snap = buildRaceSnapshot(room, {
+    layer: 'all',
+    metric: 'load',
+    period: '7d',
+    referenceDate: '2026-12-15T12:00:00Z',
+  });
 
+  // 1. TSS Curves check
+  assert.ok(snap.stats?.tssCurves);
+  assert.equal(snap.stats.tssCurves.dates.length, 7);
+  const honzaSeries = snap.stats.tssCurves.series.find((s) => s.playerId === 'p1');
+  assert.equal(honzaSeries.totalTss, 285); // 80 + 110 + 50 + 45
+  assert.equal(honzaSeries.cumulativeTss.at(-1), 285);
+  assert.equal(honzaSeries.rolling7dTss.at(-1), 285);
 
-
-
+  // 2. Training Buddies check
+  const buddies = snap.stats.trainingBuddies;
+  assert.equal(buddies.pairs.length, 1);
+  const topPair = buddies.pairs[0];
+  assert.deepEqual([topPair.playerA.id, topPair.playerB.id].sort(), ['p1', 'p2']);
+  // 3 shared sessions: canoe polo (no km on p1), ride (km matched), legacy gym (date+dur fallback)
+  assert.equal(topPair.sharedCount, 3);
+  assert.equal(topPair.exactTimeMatches, 2);
+  assert.equal(topPair.distanceMatches, 1);
+  assert.equal(buddies.perPlayer.length, 2);
+});

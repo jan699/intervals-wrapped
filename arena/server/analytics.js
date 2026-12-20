@@ -783,6 +783,9 @@ export function buildRaceSnapshot(room, options = {}) {
   // Aggregated 'Rozhodování' canoe polo tactical A/B situations
   const decisions = buildDecisionsBoard(room, players, oldest, newest);
 
+  // Aggregated statistics: TSS curves over time & training buddy affinity
+  const stats = buildTrainingStats(players, dates, oldest, newest, layer);
+
   const syncablePlayers = players.filter((p) => !p.isDemo && (p.source === 'api' || p.source === 'followed'));
   let latestSyncedAt = null;
   for (const p of syncablePlayers) {
@@ -826,6 +829,7 @@ export function buildRaceSnapshot(room, options = {}) {
     overtakes: overtakes.slice(-24),
     teamPlan,
     decisions,
+    stats,
   };
 }
 
@@ -1135,3 +1139,344 @@ function buildDecisionsBoard(room, players, _oldest, newest) {
     })
     .slice(0, 60);
 }
+
+function parseStartMinutes(act) {
+  const raw = String(act?.start_date_local || act?.start_date || '').trim();
+  const match = raw.match(/T(\d{2}):(\d{2})/);
+  if (!match) return null;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh > 23 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function formatClockFromMinutes(totalMin) {
+  if (totalMin === null || totalMin === undefined) return null;
+  const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
+  const mm = String(Math.round(totalMin % 60)).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+/**
+ * Estimates which teammates train together most often by comparing activities on the same day:
+ * - Same sport layer (or exact activity type for 'other')
+ * - Approximate start time / interval overlap (when start_date_local timestamps exist) AND duration similarity
+ * - Optional distance check ONLY when both athletes recorded distance (> 300 m)
+ */
+export function computeTrainingBuddies(players, oldest, newest, layer = 'all') {
+  const preparedPlayers = [];
+  let activitiesWithTimestamp = 0;
+  let totalConsidered = 0;
+
+  for (const player of players) {
+    const rawActivities = Array.isArray(player.activities) ? player.activities : [];
+    const byDate = new Map();
+
+    for (const act of rawActivities) {
+      if (!act || isDecisionItem(act)) continue;
+      const date = String(act.date || act.start_date_local || '').slice(0, 10);
+      if (!date || date < oldest || date > newest) continue;
+
+      const actLayer = classifySportLayer(act.type, act.name, act.description);
+      if (layer !== 'all' && actLayer !== layer) continue;
+
+      const durationSec = Number(act.moving_time ?? act.elapsed_time ?? 0) || 0;
+      const distanceM = Number(act.distance ?? 0) || 0;
+      const load = extractActivityLoad(act);
+      // Skip tiny non-workout notes
+      if (durationSec < 300 && distanceM < 500 && load <= 0) continue;
+
+      const startMin = parseStartMinutes(act);
+      totalConsidered += 1;
+      if (startMin !== null) activitiesWithTimestamp += 1;
+
+      const entry = {
+        id: String(act.id || `${date}-${byDate.size}-${Math.random()}`),
+        date,
+        startMin,
+        durationMin: durationSec > 0 ? durationSec / 60 : 45,
+        distanceM,
+        layer: actLayer,
+        rawType: normalizeText(act.type || ''),
+        name: act.name || act.type || 'Trénink',
+      };
+      if (!byDate.has(date)) byDate.set(date, []);
+      byDate.get(date).push(entry);
+    }
+
+    preparedPlayers.push({
+      id: player.id,
+      name: player.name,
+      capNumber: player.capNumber || '1',
+      color: player.color || '#0EA5E9',
+      byDate,
+    });
+  }
+
+  const pairResults = [];
+
+  for (let i = 0; i < preparedPlayers.length; i += 1) {
+    for (let j = i + 1; j < preparedPlayers.length; j += 1) {
+      const pA = preparedPlayers[i];
+      const pB = preparedPlayers[j];
+
+      const matchedSessions = [];
+      const sportBreakdown = {};
+      let exactTimeMatches = 0;
+      let distanceMatches = 0;
+      let totalSharedMin = 0;
+
+      for (const [date, listA] of pA.byDate.entries()) {
+        const listB = pB.byDate.get(date);
+        if (!listB || listB.length === 0) continue;
+
+        const candidates = [];
+        for (let ai = 0; ai < listA.length; ai += 1) {
+          for (let bi = 0; bi < listB.length; bi += 1) {
+            const a = listA[ai];
+            const b = listB[bi];
+
+            // 1. Sport / activity type compatibility
+            if (a.layer !== 'other' || b.layer !== 'other') {
+              if (a.layer !== b.layer) continue;
+            } else if (!a.rawType || a.rawType !== b.rawType) {
+              continue;
+            }
+
+            // 2. Start-time proximity / overlap (when both have timestamps)
+            const hasBothTimes = a.startMin !== null && b.startMin !== null;
+            let timeQuality = 0.65;
+            if (hasBothTimes) {
+              const startDiff = Math.abs(a.startMin - b.startMin);
+              const aEnd = a.startMin + Math.max(15, a.durationMin);
+              const bEnd = b.startMin + Math.max(15, b.durationMin);
+              const overlapMin = Math.max(0, Math.min(aEnd, bEnd) - Math.max(a.startMin, b.startMin));
+              const minDur = Math.max(10, Math.min(a.durationMin, b.durationMin));
+              const passesStart = startDiff <= 45 || overlapMin >= Math.min(25, minDur * 0.5);
+              if (!passesStart) continue;
+              timeQuality = Math.max(0.5, 1 - startDiff / 60) + (overlapMin > 0 ? 0.25 : 0);
+            }
+
+            // 3. Duration similarity
+            const durDiff = Math.abs(a.durationMin - b.durationMin);
+            const maxDur = Math.max(a.durationMin, b.durationMin, 1);
+            const durRatio = durDiff / maxDur;
+            if (hasBothTimes) {
+              if (durRatio > 0.45 && durDiff > 25) continue;
+            } else if (durRatio > 0.25 && durDiff > 15) {
+              continue;
+            }
+            const durQuality = Math.max(0.2, 1 - durRatio);
+
+            // 4. Optional distance check (only if both actually recorded km)
+            const hasBothDist = a.distanceM >= 300 && b.distanceM >= 300;
+            let distanceMatched = false;
+            let distQuality = 0;
+            if (hasBothDist) {
+              const distDiff = Math.abs(a.distanceM - b.distanceM);
+              const maxDist = Math.max(a.distanceM, b.distanceM, 1);
+              const distRatio = distDiff / maxDist;
+              if (distRatio > 0.35 && distDiff > 2500) continue;
+              distanceMatched = true;
+              distQuality = Math.max(0.2, 1 - distRatio) * 0.5;
+            }
+
+            const score = timeQuality + durQuality + distQuality;
+            candidates.push({ ai, bi, a, b, score, exactTimeMatched: hasBothTimes, distanceMatched });
+          }
+        }
+
+        // Greedy 1-to-1 matching on this date
+        candidates.sort((x, y) => y.score - x.score);
+        const usedA = new Set();
+        const usedB = new Set();
+        for (const cand of candidates) {
+          if (usedA.has(cand.ai) || usedB.has(cand.bi)) continue;
+          usedA.add(cand.ai);
+          usedB.add(cand.bi);
+
+          const avgDurMin = Math.round((cand.a.durationMin + cand.b.durationMin) / 2);
+          const avgKm =
+            cand.distanceMatched
+              ? Math.round(((cand.a.distanceM + cand.b.distanceM) / 2000) * 10) / 10
+              : null;
+          const startTime =
+            cand.exactTimeMatched
+              ? formatClockFromMinutes(Math.round((cand.a.startMin + cand.b.startMin) / 2))
+              : formatClockFromMinutes(cand.a.startMin ?? cand.b.startMin);
+
+          totalSharedMin += avgDurMin;
+          if (cand.exactTimeMatched) exactTimeMatches += 1;
+          if (cand.distanceMatched) distanceMatches += 1;
+          sportBreakdown[cand.a.layer] = (sportBreakdown[cand.a.layer] || 0) + 1;
+
+          matchedSessions.push({
+            date,
+            layer: cand.a.layer,
+            sportLabel: SPORT_LAYERS[cand.a.layer]?.shortLabel || 'Ostatní',
+            startTime,
+            durationMin: avgDurMin,
+            km: avgKm,
+            exactTimeMatched: cand.exactTimeMatched,
+            distanceMatched: cand.distanceMatched,
+            nameA: cand.a.name,
+            nameB: cand.b.name,
+          });
+        }
+      }
+
+      if (matchedSessions.length > 0) {
+        matchedSessions.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        const topSport = Object.entries(sportBreakdown).sort((a, b) => b[1] - a[1])[0]?.[0] || 'all';
+        pairResults.push({
+          playerA: { id: pA.id, name: pA.name, capNumber: pA.capNumber, color: pA.color },
+          playerB: { id: pB.id, name: pB.name, capNumber: pB.capNumber, color: pB.color },
+          sharedCount: matchedSessions.length,
+          sharedHours: Math.round((totalSharedMin / 60) * 10) / 10,
+          exactTimeMatches,
+          distanceMatches,
+          sportBreakdown,
+          topSport,
+          recentShared: matchedSessions.slice(0, 4),
+        });
+      }
+    }
+  }
+
+  pairResults.sort(
+    (a, b) =>
+      b.sharedCount - a.sharedCount ||
+      b.sharedHours - a.sharedHours ||
+      b.exactTimeMatches - a.exactTimeMatches
+  );
+
+  // Build per-player buddy rankings
+  const perPlayerMap = new Map();
+  for (const p of preparedPlayers) {
+    perPlayerMap.set(p.id, {
+      playerId: p.id,
+      name: p.name,
+      capNumber: p.capNumber,
+      color: p.color,
+      buddies: [],
+    });
+  }
+  for (const pair of pairResults) {
+    perPlayerMap.get(pair.playerA.id)?.buddies.push({
+      id: pair.playerB.id,
+      name: pair.playerB.name,
+      capNumber: pair.playerB.capNumber,
+      color: pair.playerB.color,
+      sharedCount: pair.sharedCount,
+      sharedHours: pair.sharedHours,
+      topSport: pair.topSport,
+    });
+    perPlayerMap.get(pair.playerB.id)?.buddies.push({
+      id: pair.playerA.id,
+      name: pair.playerA.name,
+      capNumber: pair.playerA.capNumber,
+      color: pair.playerA.color,
+      sharedCount: pair.sharedCount,
+      sharedHours: pair.sharedHours,
+      topSport: pair.topSport,
+    });
+  }
+
+  const perPlayer = [...perPlayerMap.values()]
+    .map((entry) => {
+      entry.buddies.sort((a, b) => b.sharedCount - a.sharedCount || b.sharedHours - a.sharedHours);
+      return {
+        ...entry,
+        bestBuddy: entry.buddies[0] || null,
+      };
+    })
+    .filter((entry) => entry.bestBuddy !== null)
+    .sort((a, b) => b.bestBuddy.sharedCount - a.bestBuddy.sharedCount);
+
+  return {
+    hasTimestampData: totalConsidered === 0 || activitiesWithTimestamp / totalConsidered >= 0.4,
+    totalSharedSessions: pairResults.reduce((acc, p) => acc + p.sharedCount, 0),
+    pairs: pairResults.slice(0, 24),
+    perPlayer,
+  };
+}
+
+/**
+ * Builds team statistics for the 'Statistiky' tab:
+ * - Per-player volume breakdown (for pie/donut chart)
+ * - Daily, cumulative, and 7-day rolling TSS curves over time
+ * - Training buddies affinity matrix
+ */
+export function buildTrainingStats(players, dates, oldest, newest, layer = 'all') {
+  const series = players
+    .map((player) => {
+      const rawActivities = Array.isArray(player.activities) ? player.activities : [];
+      const dailyTssMap = new Map();
+      let totalTss = 0;
+      let totalHours = 0;
+      let totalDistance = 0;
+      let totalSessions = 0;
+
+      for (const act of rawActivities) {
+        if (!act || isDecisionItem(act)) continue;
+        const day = String(act.date || act.start_date_local || '').slice(0, 10);
+        if (!day || day < oldest || day > newest) continue;
+        const actLayer = classifySportLayer(act.type, act.name, act.description);
+        if (layer !== 'all' && actLayer !== layer) continue;
+
+        const load = extractActivityLoad(act);
+        const hours = extractActivityHours(act);
+        const km = extractActivityKm(act);
+        totalTss += load;
+        totalHours += hours;
+        totalDistance += km;
+        totalSessions += 1;
+        dailyTssMap.set(day, (dailyTssMap.get(day) || 0) + load);
+      }
+
+      const dailyTss = [];
+      const cumulativeTss = [];
+      const rolling7dTss = [];
+      let running = 0;
+
+      for (let i = 0; i < dates.length; i += 1) {
+        const dTss = dailyTssMap.get(dates[i]) || 0;
+        running += dTss;
+        dailyTss.push(Math.round(dTss * 10) / 10);
+        cumulativeTss.push(Math.round(running * 10) / 10);
+
+        let sum7 = 0;
+        const startIdx = Math.max(0, i - 6);
+        for (let k = startIdx; k <= i; k += 1) {
+          sum7 += dailyTss[k];
+        }
+        rolling7dTss.push(Math.round(sum7 * 10) / 10);
+      }
+
+      return {
+        playerId: player.id,
+        name: player.name,
+        capNumber: player.capNumber || '1',
+        color: player.color || '#0EA5E9',
+        totalTss: Math.round(totalTss),
+        totalHours: Math.round(totalHours * 10) / 10,
+        totalDistance: Math.round(totalDistance * 10) / 10,
+        totalSessions,
+        dailyTss,
+        cumulativeTss,
+        rolling7dTss,
+      };
+    })
+    .sort((a, b) => b.totalTss - a.totalTss || b.totalHours - a.totalHours || a.name.localeCompare(b.name, 'cs'));
+
+  const trainingBuddies = computeTrainingBuddies(players, oldest, newest, layer);
+
+  return {
+    tssCurves: {
+      dates,
+      series,
+    },
+    trainingBuddies,
+  };
+}
+

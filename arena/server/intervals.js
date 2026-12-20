@@ -46,13 +46,16 @@ async function fetchIntervalsJson(path, authHeader, timeoutMs = 15000) {
 }
 
 export function normalizeActivityRecord(raw) {
-  const date = String(raw.start_date_local || raw.start_date || raw.date || '').slice(0, 10);
+  const rawStart = String(raw.start_date_local || raw.start_date || raw.date || '').trim();
+  const date = rawStart.slice(0, 10);
+  const startDateLocal = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(rawStart) ? rawStart.slice(0, 25) : null;
   const type = String(raw.type || 'Workout').trim();
   const name = String(raw.name || type).trim();
   const description = String(raw.description || '').trim().slice(0, 2000);
   return {
     id: String(raw.id || `${date}-${type}-${Math.random().toString(36).slice(2, 7)}`),
     date,
+    ...(startDateLocal ? { start_date_local: startDateLocal } : {}),
     type,
     name,
     description,
@@ -449,7 +452,8 @@ export function parseIntervalsCsv(csvText) {
   for (let i = 1; i < rows.length; i += 1) {
     const r = rows[i];
     if (!r || r.length < 2) continue;
-    const rawDate = String(r[idxDate] || '').trim().slice(0, 10);
+    const rawStartStr = String(r[idxDate] || '').trim();
+    const rawDate = rawStartStr.slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) continue;
 
     const movingTime = idxTime !== -1 ? Number(r[idxTime]) || 0 : 0;
@@ -463,6 +467,7 @@ export function parseIntervalsCsv(csvText) {
     activities.push(
       normalizeActivityRecord({
         date: rawDate,
+        start_date_local: rawStartStr,
         type,
         name,
         moving_time: movingTime,
