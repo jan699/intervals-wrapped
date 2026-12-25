@@ -6,8 +6,14 @@ import {
   decryptSecret,
   encryptSecret,
   generateToken,
+  hashToken,
   resolveEncryptionKey,
+  timingSafeEqualStr,
 } from './crypto.js';
+
+const MAX_ROOMS = 200;
+const MAX_PLAYERS_PER_ROOM = 60;
+const MAX_ADMIN_TOKEN_HASHES = 10;
 
 const COLOR_PALETTE = [
   '#0EA5E9',
@@ -57,8 +63,13 @@ export class ArenaStore {
         const remoteData = await this.remote.load();
         if (remoteData && remoteData.rooms && Object.keys(remoteData.rooms).length > 0) {
           this.data = remoteData;
+          const migrated = this.migrateLegacyTokens();
           this.writeLocal();
           this.ensureDemoRoom();
+          if (migrated) {
+            this.save();
+            await this.flush();
+          }
         } else {
           this.ensureDemoRoom();
           await this.flush();
@@ -68,6 +79,38 @@ export class ArenaStore {
     return this._initPromise;
   }
 
+  migrateLegacyTokens() {
+    let changed = false;
+    for (const room of Object.values(this.data.rooms || {})) {
+      if (!room || typeof room !== 'object') continue;
+      if (typeof room.roomAdminToken === 'string' && room.roomAdminToken.trim()) {
+        if (!Array.isArray(room.roomAdminTokenHashes)) {
+          room.roomAdminTokenHashes = [];
+        }
+        const h = hashToken(room.roomAdminToken);
+        if (h && !room.roomAdminTokenHashes.includes(h)) {
+          room.roomAdminTokenHashes.push(h);
+        }
+        delete room.roomAdminToken;
+        changed = true;
+      }
+      if (Array.isArray(room.players)) {
+        for (const player of room.players) {
+          if (!player || typeof player !== 'object') continue;
+          if (typeof player.playerToken === 'string' && player.playerToken.trim()) {
+            player.playerTokenHash = hashToken(player.playerToken);
+            delete player.playerToken;
+            changed = true;
+          } else if ('playerToken' in player) {
+            delete player.playerToken;
+            changed = true;
+          }
+        }
+      }
+    }
+    return changed;
+  }
+
   loadLocal() {
     fs.mkdirSync(this.dataDir, { recursive: true });
     if (fs.existsSync(this.dbFile)) {
@@ -75,6 +118,9 @@ export class ArenaStore {
         const parsed = JSON.parse(fs.readFileSync(this.dbFile, 'utf8'));
         if (parsed && typeof parsed === 'object' && parsed.rooms) {
           this.data = parsed;
+          if (this.migrateLegacyTokens()) {
+            this.writeLocal();
+          }
         }
       } catch {
         this.data = { rooms: {} };
@@ -134,8 +180,13 @@ export class ArenaStore {
     }
   }
 
-  listRooms() {
+  listRooms({ allowedCodes = null } = {}) {
+    const allowedSet = allowedCodes
+      ? new Set([...allowedCodes].map((c) => sanitizeRoomCode(c)).filter(Boolean))
+      : null;
+
     return Object.values(this.data.rooms)
+      .filter((r) => Boolean(r.isDemo) || Boolean(allowedSet && allowedSet.has(r.code)))
       .map((r) => {
         const all = Array.isArray(r.players) ? r.players : [];
         const visibleCount = all.filter((p) => !p.hidden).length;
@@ -144,7 +195,7 @@ export class ArenaStore {
           name: r.name,
           isDemo: Boolean(r.isDemo),
           hasTeamApiKey: Boolean(r.encryptedTeamApiKey || process.env.INTERVALS_TEAM_API_KEY),
-          hasAdminToken: Boolean(r.roomAdminToken),
+          hasAdminToken: this.hasRoomAdminToken(r),
           playerCount: visibleCount,
           hiddenCount: all.length - visibleCount,
           createdAt: r.createdAt,
@@ -158,8 +209,22 @@ export class ArenaStore {
     return this.data.rooms[clean] || null;
   }
 
-  isRoomAdmin(room, roomAdminToken) {
-    return Boolean(room?.roomAdminToken && roomAdminToken && room.roomAdminToken === roomAdminToken);
+  hasRoomAdminToken(room) {
+    return Boolean(Array.isArray(room?.roomAdminTokenHashes) && room.roomAdminTokenHashes.length > 0);
+  }
+
+  isRoomAdmin(room, candidateToken) {
+    if (!candidateToken || !this.hasRoomAdminToken(room)) return false;
+    const candHash = hashToken(String(candidateToken).trim());
+    if (!candHash) return false;
+    return room.roomAdminTokenHashes.some((h) => timingSafeEqualStr(h, candHash));
+  }
+
+  isPlayerTokenValid(player, candidateToken) {
+    if (!candidateToken || !player?.playerTokenHash) return false;
+    const candHash = hashToken(String(candidateToken).trim());
+    if (!candHash) return false;
+    return timingSafeEqualStr(player.playerTokenHash, candHash);
   }
 
   verifyRoomAdminByApiKey(roomCode, apiKey) {
@@ -181,11 +246,17 @@ export class ArenaStore {
       throw new Error('Zadaný API klíč neodpovídá správci této místnosti.');
     }
 
-    if (!room.roomAdminToken) {
-      room.roomAdminToken = generateToken();
-      this.save();
+    const newToken = generateToken();
+    const newHash = hashToken(newToken);
+    if (!Array.isArray(room.roomAdminTokenHashes)) {
+      room.roomAdminTokenHashes = [];
     }
-    return room.roomAdminToken;
+    room.roomAdminTokenHashes.push(newHash);
+    if (room.roomAdminTokenHashes.length > MAX_ADMIN_TOKEN_HASHES) {
+      room.roomAdminTokenHashes = room.roomAdminTokenHashes.slice(-MAX_ADMIN_TOKEN_HASHES);
+    }
+    this.save();
+    return newToken;
   }
 
   setRoomTeamApiKey(roomCode, apiKey) {
@@ -203,6 +274,11 @@ export class ArenaStore {
       throw new Error('Zadej název týmu nebo místnosti.');
     }
 
+    const nonDemoCount = Object.values(this.data.rooms).filter((r) => !r.isDemo).length;
+    if (nonDemoCount >= MAX_ROOMS) {
+      throw new Error('Byl dosažen maximální počet místností na serveru.');
+    }
+
     let finalCode = sanitizeRoomCode(code);
     if (!finalCode) {
       do {
@@ -215,20 +291,21 @@ export class ArenaStore {
     }
 
     const encryptedTeamApiKey = teamApiKey ? encryptSecret(teamApiKey, this.encKey) : null;
+    const roomAdminToken = generateToken();
 
     const room = {
       code: finalCode,
       name: cleanName,
       createdAt: new Date().toISOString(),
       isDemo: false,
-      roomAdminToken: generateToken(),
+      roomAdminTokenHashes: [hashToken(roomAdminToken)],
       encryptedTeamApiKey,
       players: [],
       decisionAnswers: {},
     };
     this.data.rooms[finalCode] = room;
     this.save();
-    return room;
+    return { room, roomAdminToken };
   }
 
   deleteRoom(roomCode, roomAdminToken = '') {
@@ -238,8 +315,12 @@ export class ArenaStore {
     if (room.isDemo || clean === 'DEMO-POLO') {
       throw new Error('Ukázkovou místnost DEMO-POLO nelze smazat.');
     }
-    if (room.roomAdminToken && !this.isRoomAdmin(room, roomAdminToken)) {
-      throw new Error('Místnost může smazat pouze její správce (přihlas se přes svůj API klíč správce).');
+    if (!this.isRoomAdmin(room, roomAdminToken)) {
+      const err = new Error(
+        'Místnost může smazat pouze její správce (přihlas se přes svůj API klíč správce).'
+      );
+      err.statusCode = 403;
+      throw err;
     }
     delete this.data.rooms[clean];
     this.save();
@@ -271,20 +352,24 @@ export class ArenaStore {
 
     const encryptedApiKey = payload.apiKey ? encryptSecret(payload.apiKey, this.encKey) : null;
 
-    // Update existing player if same athleteId (non-'0') or matching playerToken
+    // Update existing player if matching playerToken or same athleteId (non-'0')
     let existing = null;
     if (payload.playerToken) {
-      existing = room.players.find((p) => p.playerToken && p.playerToken === payload.playerToken);
+      existing = room.players.find((p) => this.isPlayerTokenValid(p, payload.playerToken));
     }
     if (!existing && payload.athleteId && payload.athleteId !== '0') {
       existing = room.players.find((p) => p.athleteId && p.athleteId === payload.athleteId);
     }
 
     if (existing) {
+      const incomingSource = payload.source || existing.source;
       existing.name = name;
       existing.capNumber = capNumber;
       existing.color = color;
-      existing.source = payload.source || existing.source;
+      // Do not downgrade an existing personal API player to 'followed'
+      if (!(existing.source === 'api' && incomingSource === 'followed')) {
+        existing.source = incomingSource;
+      }
       existing.hidden = false;
       if (encryptedApiKey) existing.encryptedApiKey = encryptedApiKey;
       if (payload.athleteId) existing.athleteId = payload.athleteId;
@@ -295,12 +380,27 @@ export class ArenaStore {
       existing.events = payload.events || existing.events || [];
       existing.omittedStravaCount = payload.omittedStravaCount ?? existing.omittedStravaCount ?? 0;
       existing.lastSyncedAt = new Date().toISOString();
-      if (!existing.playerToken) existing.playerToken = generateToken();
+
+      let returnedToken = null;
+      if (payload.source === 'followed') {
+        returnedToken = null;
+      } else if (payload.playerToken && this.isPlayerTokenValid(existing, payload.playerToken)) {
+        returnedToken = payload.playerToken;
+      } else {
+        returnedToken = generateToken();
+        existing.playerTokenHash = hashToken(returnedToken);
+      }
+
       this.save();
-      return { player: existing, playerToken: existing.playerToken };
+      return { player: existing, playerToken: returnedToken };
     }
 
-    const playerToken = generateToken();
+    if (room.players.length >= MAX_PLAYERS_PER_ROOM) {
+      throw new Error(`Místnost dosáhla maximálního počtu hráčů (${MAX_PLAYERS_PER_ROOM}).`);
+    }
+
+    const source = payload.source || 'api';
+    const playerToken = source === 'followed' ? null : generateToken();
     const player = {
       id: `p-${crypto.randomBytes(6).toString('hex')}`,
       name,
@@ -308,8 +408,8 @@ export class ArenaStore {
       color,
       athleteId: payload.athleteId || null,
       encryptedApiKey,
-      playerToken,
-      source: payload.source || 'api',
+      playerTokenHash: playerToken ? hashToken(playerToken) : null,
+      source,
       isDemo: false,
       hidden: false,
       joinedAt: new Date().toISOString(),
@@ -407,11 +507,24 @@ export class ArenaStore {
     return player;
   }
 
-  setPlayerHidden(roomCode, playerId, hidden) {
+  setPlayerHidden(roomCode, playerId, hidden, { playerToken = '', roomAdminToken = '' } = {}) {
     const room = this.getRoom(roomCode);
     if (!room) throw new Error('Místnost nebyla nalezena.');
+    if (room.isDemo) {
+      throw new Error('V ukázkové místnosti DEMO-POLO nelze skrývat hráče.');
+    }
     const target = room.players.find((p) => p.id === playerId);
     if (!target) throw new Error('Hráč nebyl nalezen.');
+
+    const hasPlayerAuth = this.isPlayerTokenValid(target, playerToken);
+    const hasRoomAdminAuth = this.isRoomAdmin(room, roomAdminToken);
+    if (!hasPlayerAuth && !hasRoomAdminAuth) {
+      const err = new Error(
+        'Skrývat nebo zobrazovat hráče může pouze správce místnosti nebo hráč u svého připojeného účtu.'
+      );
+      err.statusCode = 403;
+      throw err;
+    }
 
     target.hidden = Boolean(hidden);
     this.save();
@@ -429,13 +542,15 @@ export class ArenaStore {
       throw new Error('Demo hráče nelze z ukázkové místnosti odstranit.');
     }
 
-    const hasPlayerAuth = Boolean(target.playerToken && target.playerToken === playerToken);
+    const hasPlayerAuth = this.isPlayerTokenValid(target, playerToken);
     const hasRoomAdminAuth = this.isRoomAdmin(room, roomAdminToken);
 
     if (!hasPlayerAuth && !hasRoomAdminAuth) {
-      throw new Error(
-        'Trvale smazat hráče může pouze správce místnosti (nebo hráč u svého připojeného účtu). Ostatní mohou hráče pouze skrýt.'
+      const err = new Error(
+        'Trvale smazat hráče může pouze správce místnosti (nebo hráč u svého připojeného účtu).'
       );
+      err.statusCode = 403;
+      throw err;
     }
 
     room.players.splice(idx, 1);
@@ -462,8 +577,12 @@ export class ArenaStore {
     const player = room.players.find((p) => p.id === playerId);
     if (!player) throw new Error('Hráč nebyl nalezen.');
 
-    if (!player.isDemo && (!player.playerToken || player.playerToken !== playerToken)) {
-      throw new Error('Zapisovat odpovědi přímo z webu lze jen po přihlášení vlastním Intervals.icu API klíčem.');
+    if (!player.isDemo && !this.isPlayerTokenValid(player, playerToken)) {
+      const err = new Error(
+        'Zapisovat odpovědi přímo z webu lze jen po přihlášení vlastním Intervals.icu API klíčem.'
+      );
+      err.statusCode = 403;
+      throw err;
     }
 
     const cleanChoice = String(choice || '').trim().toUpperCase();

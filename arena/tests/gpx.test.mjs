@@ -177,10 +177,22 @@ test('GPS map API flow: demo map, Intervals GPS sync, manual GPX upload, and Map
     assert.equal(syncData.remainingCount, 0);
     assert.deepEqual(fetchedIds, ['act-water-1']);
 
-    // 5. Upload manual GPX file (and verify dedupe on second upload)
-    const gpxRes1 = await fetch(`${baseUrl}/api/rooms/GPS-TEST/players/${playerId}/gpx`, {
+    // 5. Upload manual GPX file: unauthorized rejected (403), authorized accepted & deduped
+    const unauthGpx = await fetch(`${baseUrl}/api/rooms/GPS-TEST/players/${playerId}/gpx`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        files: [{ filename: 'jizerky.gpx', content: SAMPLE_GPX }],
+      }),
+    });
+    assert.equal(unauthGpx.status, 403);
+
+    const gpxRes1 = await fetch(`${baseUrl}/api/rooms/GPS-TEST/players/${playerId}/gpx`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-player-token': joinData.playerToken,
+      },
       body: JSON.stringify({
         files: [{ filename: 'jizerky.gpx', content: SAMPLE_GPX }],
       }),
@@ -191,7 +203,10 @@ test('GPS map API flow: demo map, Intervals GPS sync, manual GPX upload, and Map
 
     const gpxRes2 = await fetch(`${baseUrl}/api/rooms/GPS-TEST/players/${playerId}/gpx`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-player-token': joinData.playerToken,
+      },
       body: JSON.stringify({
         files: [{ filename: 'jizerky.gpx', content: SAMPLE_GPX }],
       }),
@@ -210,6 +225,10 @@ test('GPS map API flow: demo map, Intervals GPS sync, manual GPX upload, and Map
     // 7. Mapy.com proxy validation
     const badMapset = await fetch(`${baseUrl}/api/maptiles/mapy/invalid/10/550/345`);
     assert.equal(badMapset.status, 400);
+    const badZoom = await fetch(`${baseUrl}/api/maptiles/mapy/outdoor/25/0/0`);
+    assert.equal(badZoom.status, 400);
+    const badCoord = await fetch(`${baseUrl}/api/maptiles/mapy/outdoor/2/99/0`);
+    assert.equal(badCoord.status, 400);
     if (!process.env.MAPY_API_KEY) {
       const noKeyRes = await fetch(`${baseUrl}/api/maptiles/mapy/outdoor/10/550/345`);
       assert.equal(noKeyRes.status, 503);

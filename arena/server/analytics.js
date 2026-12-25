@@ -801,7 +801,10 @@ export function buildRaceSnapshot(room, options = {}) {
       createdAt: room.createdAt,
       isDemo: Boolean(room.isDemo),
       hasTeamApiKey: Boolean(room.encryptedTeamApiKey || process.env.INTERVALS_TEAM_API_KEY),
-      hasAdminToken: Boolean(room.roomAdminToken),
+      hasAdminToken: Boolean(
+        room.roomAdminToken ||
+          (Array.isArray(room.roomAdminTokenHashes) && room.roomAdminTokenHashes.length > 0)
+      ),
       hasSyncablePlayers: syncablePlayers.length > 0,
       lastSyncedAt: latestSyncedAt,
       playerCount: players.length,

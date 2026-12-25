@@ -93,7 +93,7 @@ test('HTTP API flow: create room, join via mocked Intervals API, never leak API 
       method: 'DELETE',
       headers: { 'x-player-token': 'wrong-token' },
     });
-    assert.equal(badDel.status, 400);
+    assert.equal(badDel.status, 403);
 
     const okDel = await fetch(`${baseUrl}/api/rooms/KVS-TEST/players/${joined.player.id}`, {
       method: 'DELETE',
@@ -389,10 +389,20 @@ test('Room & player management: hide/unhide vs admin-only delete, admin verify b
     assert.equal(race1.standings.length, 2);
     const karel = race1.standings.find((p) => p.name === 'Karel');
 
-    // 3. Regular user can hide & unhide Karel
-    const hideRes = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${karel.id}`, {
+    // 3. Unauthorized hide fails (403); admin can hide & unhide Karel
+    const unauthHide = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${karel.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hidden: true }),
+    });
+    assert.equal(unauthHide.status, 403);
+
+    const hideRes = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${karel.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-room-admin-token': created.roomAdminToken,
+      },
       body: JSON.stringify({ hidden: true }),
     });
     assert.equal(hideRes.status, 200);
@@ -403,7 +413,10 @@ test('Room & player management: hide/unhide vs admin-only delete, admin verify b
 
     const unhideRes = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${karel.id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-room-admin-token': created.roomAdminToken,
+      },
       body: JSON.stringify({ hidden: false }),
     });
     assert.equal(unhideRes.status, 200);
@@ -412,12 +425,12 @@ test('Room & player management: hide/unhide vs admin-only delete, admin verify b
     const unauthDelFollowed = await fetch(`${baseUrl}/api/rooms/MGMT-1/players/${karel.id}`, {
       method: 'DELETE',
     });
-    assert.equal(unauthDelFollowed.status, 400);
+    assert.equal(unauthDelFollowed.status, 403);
 
     const unauthDelRoom = await fetch(`${baseUrl}/api/rooms/MGMT-1`, { method: 'DELETE' });
-    assert.equal(unauthDelRoom.status, 400);
+    assert.equal(unauthDelRoom.status, 403);
 
-    // 5. Admin verifies on a second device via team API key
+    // 5. Admin verifies on a second device via team API key (issues a fresh hashed token while keeping first valid)
     const badVerify = await fetch(`${baseUrl}/api/rooms/MGMT-1/admin/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -432,7 +445,22 @@ test('Room & player management: hide/unhide vs admin-only delete, admin verify b
     });
     assert.equal(okVerify.status, 200);
     const verified = await okVerify.json();
-    assert.equal(verified.roomAdminToken, created.roomAdminToken);
+    assert.ok(verified.roomAdminToken);
+    assert.notEqual(verified.roomAdminToken, created.roomAdminToken);
+
+    // Plaintext tokens must never be persisted on disk
+    const dbRaw = fs.readFileSync(path.join(tmpDir, 'db.json'), 'utf8');
+    assert.equal(dbRaw.includes(created.roomAdminToken), false);
+    assert.equal(dbRaw.includes(verified.roomAdminToken), false);
+    assert.equal(dbRaw.includes(joined.playerToken), false);
+
+    // Both admin devices remain authenticated
+    const firstAdminCheck = await fetch(`${baseUrl}/api/rooms/MGMT-1/admin/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-room-admin-token': created.roomAdminToken },
+      body: JSON.stringify({}),
+    });
+    assert.equal(firstAdminCheck.status, 200);
 
     // 6. Admin lists followed athletes (with inRoom flags) and adds Eva
     const adminFolRes = await fetch(`${baseUrl}/api/rooms/MGMT-1/admin/followed`, {

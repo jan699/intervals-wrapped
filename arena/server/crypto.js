@@ -55,3 +55,20 @@ export function decryptSecret(payload, keyBuffer) {
 export function generateToken(bytes = 24) {
   return crypto.randomBytes(bytes).toString('hex');
 }
+
+export function hashToken(token) {
+  const clean = String(token || '').trim();
+  if (!clean) return null;
+  return crypto.createHash('sha256').update(clean).digest('hex');
+}
+
+export function timingSafeEqualStr(a, b) {
+  const strA = String(a || '');
+  const strB = String(b || '');
+  if (!strA || !strB) return false;
+  const bufA = Buffer.from(strA, 'utf8');
+  const bufB = Buffer.from(strB, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+

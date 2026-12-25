@@ -13,6 +13,14 @@
  * 7. URL vlož do src/api/tracker.js do konstanty GOOGLE_SHEETS_WEBHOOK_URL.
  */
 
+function sanitizeCell(val) {
+  var str = String(val == null ? '' : val).replace(/[\r\n]+/g, ' ').trim();
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return "'" + str;
+  }
+  return str;
+}
+
 function doPost(e) {
   try {
     var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
@@ -38,12 +46,12 @@ function doPost(e) {
 
     sheet.appendRow([
       now,
-      data.athleteName || 'Neznámý',
-      data.source || '',
-      data.period || '',
-      data.archetype || '',
-      data.hours || 0,
-      data.activities || 0,
+      sanitizeCell(data.athleteName || 'Neznámý'),
+      sanitizeCell(data.source || ''),
+      sanitizeCell(data.period || ''),
+      sanitizeCell(data.archetype || ''),
+      Number(data.hours) || 0,
+      Number(data.activities) || 0,
     ]);
 
     return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(

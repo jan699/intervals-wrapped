@@ -97,10 +97,18 @@ export function normalizeHydratedDb(raw) {
         events: Array.isArray(p.events) ? p.events : [],
       }));
 
+    const rawAdminHashes = Array.isArray(room.roomAdminTokenHashes)
+      ? room.roomAdminTokenHashes
+      : room.roomAdminTokenHashes && typeof room.roomAdminTokenHashes === 'object'
+        ? Object.values(room.roomAdminTokenHashes)
+        : [];
+    const roomAdminTokenHashes = rawAdminHashes.filter((h) => typeof h === 'string' && h.length > 0);
+
     rooms[code] = {
       ...room,
       code: room.code || code,
       players,
+      roomAdminTokenHashes,
       decisionAnswers:
         room.decisionAnswers && typeof room.decisionAnswers === 'object'
           ? room.decisionAnswers
