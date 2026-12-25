@@ -10,14 +10,14 @@ const SPORT_META = {
 };
 
 const BASEMAPS = {
-  'carto-light': {
-    label: 'OSM Světlá (Carto)',
+  'osm-light': {
+    label: 'OSM Světlá (pro heatmapu)',
     requiresMapyKey: false,
-    url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     options: {
       maxZoom: 19,
-      subdomains: 'abcd',
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',
+      className: 'osm-light-tiles',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
     },
   },
   'osm-standard': {
@@ -180,7 +180,7 @@ export class GpsMapView {
     this.data = null;
     this.decodedTracks = [];
     this.renderMode = 'heat'; // 'heat' | 'players' | 'sports'
-    this.basemapKey = 'carto-light';
+    this.basemapKey = 'osm-light';
     this.userPickedBasemap = false;
     this.hiddenPlayerIds = new Set();
     this.isSyncingGps = false;
@@ -284,10 +284,10 @@ export class GpsMapView {
   }
 
   setBasemap(key) {
-    const def = BASEMAPS[key] || BASEMAPS['carto-light'];
+    const def = BASEMAPS[key] || BASEMAPS['osm-light'];
     if (def.requiresMapyKey && !this.data?.hasMapyApiKey) {
       this.showToast('Mapy.com vyžadují nastavení MAPY_API_KEY na serveru. Používám OpenStreetMap.');
-      key = 'carto-light';
+      key = 'osm-light';
     }
     this.basemapKey = key;
     if (this.els.mapBasemapSelect) {
@@ -387,7 +387,7 @@ export class GpsMapView {
         ? layer === 'nordic'
           ? 'mapy-winter'
           : 'mapy-outdoor'
-        : 'carto-light';
+        : 'osm-light';
       if (preferred !== this.basemapKey) {
         this.setBasemap(preferred);
       }
