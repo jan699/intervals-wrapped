@@ -39,7 +39,12 @@
     <div class="app-shell">
       <!-- Top Bar -->
       <header class="topbar">
-        <div class="topbar-brand">
+        <button
+          type="button"
+          class="topbar-brand"
+          id="brandHomeBtn"
+          title="Zpět na úvodní obrazovku a rozcestník"
+        >
           <div class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 36 36" fill="none">
               <path
@@ -53,11 +58,11 @@
               <path d="M12 8L24 30" stroke="#EA580C" stroke-width="2.4" stroke-linecap="round" />
             </svg>
           </div>
-          <div>
+          <div class="brand-text">
             <h1 class="brand-title">Intervals Arena</h1>
-            <p class="brand-subtitle" id="roomTitle">Načítání týmové místnosti…</p>
+            <p class="brand-subtitle" id="roomTitle">Online tréninková aréna pro Intervals.icu</p>
           </div>
-        </div>
+        </button>
 
         <div class="topbar-actions">
           <button
@@ -214,7 +219,224 @@
         </div>
       </header>
 
-      <!-- Main 3-Tab Navigation (top on desktop, sticky bottom bar on mobile) -->
+      <!-- Welcome / Onboarding Hub Screen -->
+      <section class="welcome-screen" id="welcomeScreen" hidden aria-label="Úvodní rozcestník Intervals Arena">
+        <!-- Hero -->
+        <div class="welcome-hero">
+          <div class="welcome-hero-copy">
+            <span class="welcome-eyebrow">Intervals.icu · Týmová tréninková aréna</span>
+            <h2 class="welcome-headline">Proměň tréninky týmu v živý závod</h2>
+            <p class="welcome-lead">
+              Propoj svůj kanoepolový nebo multisportovní tým z <strong>Intervals.icu</strong> do soukromé místnosti.
+              Sledujte živý závod na dráze, srovnávejte formu a TSS, prozkoumávejte společnou GPS heatmapu a trénujte taktické rozhodování.
+            </p>
+
+            <div class="welcome-cta-row">
+              <button type="button" class="btn btn-primary welcome-cta-btn" id="welcomeCreateRoomBtn">
+                + Založit vlastní místnost
+              </button>
+              <button type="button" class="btn btn-ghost welcome-cta-btn" id="welcomeDemoBtn">
+                Vyzkoušet ukázkový tým (DEMO-POLO)
+              </button>
+            </div>
+
+            <form id="welcomeEnterCodeForm" class="welcome-code-form">
+              <label for="welcomeRoomCodeInput" class="sr-only">Kód týmové místnosti</label>
+              <input
+                type="text"
+                id="welcomeRoomCodeInput"
+                placeholder="Máš kód týmu? Zadej např. POLO-A1B2"
+                maxlength="18"
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn-primary" id="welcomeEnterCodeBtn">
+                Vstoupit
+              </button>
+            </form>
+            <div class="form-error" id="welcomeCodeError" hidden></div>
+          </div>
+
+          <div class="welcome-hero-preview" aria-hidden="true">
+            <div class="welcome-preview-card">
+              <div class="welcome-preview-head">
+                <span class="welcome-preview-badge">LIVE · DEMO-POLO</span>
+                <span class="welcome-preview-meta">Posledních 30 dní · TSS</span>
+              </div>
+              <div class="welcome-preview-lanes">
+                <div class="welcome-lane">
+                  <span class="welcome-lane-rank">1</span>
+                  <div class="welcome-lane-track">
+                    <div class="welcome-lane-bar" style="width: 92%; background: #0284c7"></div>
+                    <span class="welcome-lane-name">Matěj #7</span>
+                  </div>
+                  <strong class="welcome-lane-val">1 480</strong>
+                </div>
+                <div class="welcome-lane">
+                  <span class="welcome-lane-rank">2</span>
+                  <div class="welcome-lane-track">
+                    <div class="welcome-lane-bar" style="width: 81%; background: #ea580c"></div>
+                    <span class="welcome-lane-name">Tereza #4</span>
+                  </div>
+                  <strong class="welcome-lane-val">1 310</strong>
+                </div>
+                <div class="welcome-lane">
+                  <span class="welcome-lane-rank">3</span>
+                  <div class="welcome-lane-track">
+                    <div class="welcome-lane-bar" style="width: 69%; background: #15803d"></div>
+                    <span class="welcome-lane-name">Kuba #11</span>
+                  </div>
+                  <strong class="welcome-lane-val">1 120</strong>
+                </div>
+                <div class="welcome-lane">
+                  <span class="welcome-lane-rank">4</span>
+                  <div class="welcome-lane-track">
+                    <div class="welcome-lane-bar" style="width: 58%; background: #0891b2"></div>
+                    <span class="welcome-lane-name">Klára #2</span>
+                  </div>
+                  <strong class="welcome-lane-val">945</strong>
+                </div>
+              </div>
+              <div class="welcome-preview-chips">
+                <span>Kanoepolo</span>
+                <span>Kolo</span>
+                <span>Běh</span>
+                <span>Běžky</span>
+                <span>Síla</span>
+                <span>GPS Mapa</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Returning User's Saved Rooms (populated dynamically if any) -->
+        <div class="welcome-section" id="welcomeSavedRoomsSection" hidden>
+          <div class="welcome-section-head">
+            <h3>Tvoje uložené místnosti</h3>
+            <span class="welcome-section-sub">Rychlý návrat jedním klikem</span>
+          </div>
+          <div class="welcome-saved-grid" id="welcomeSavedRoomsGrid"></div>
+        </div>
+
+        <!-- Feature Showcases (each opens DEMO-POLO directly on that tab) -->
+        <div class="welcome-section">
+          <div class="welcome-section-head">
+            <h3>Co v Intervals Areně najdeš</h3>
+            <span class="welcome-section-sub">Klikni na libovolnou ukázku a vyzkoušej si ji živě v DEMO-POLO</span>
+          </div>
+          <div class="welcome-showcase-grid">
+            <article class="welcome-feature-card">
+              <div class="welcome-feature-icon is-race" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                  <path d="M4 17V4m0 1h10l-2.2 3.5L14 12H4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+              <h4>Živý závod &amp; Replay</h4>
+              <p>
+                Pixel-art závodní dráhy pro Kanoepolo, Kolo, Běh, Běžky, Posilovnu i Celkový závod. Přehrávání den po dni a hlášení předjetí.
+              </p>
+              <button type="button" class="btn btn-ghost btn-sm welcome-demo-link" data-demo-tab="race">
+                Otevřít ukázku závodu →
+              </button>
+            </article>
+
+            <article class="welcome-feature-card">
+              <div class="welcome-feature-icon is-stats" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                  <path d="M4 15.5V10m4 5.5V6.5m4 9V11.5m4 4V4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
+              </div>
+              <h4>Statistiky, Forma &amp; Duel 1v1</h4>
+              <p>
+                Koláčový graf objemu, křivky TSS v čase, forma vs. únava (CTL/ATL/TSB), kalendářová konzistence, duel 1v1 a tréninkoví parťáci.
+              </p>
+              <button type="button" class="btn btn-ghost btn-sm welcome-demo-link" data-demo-tab="stats">
+                Otevřít ukázku statistik →
+              </button>
+            </article>
+
+            <article class="welcome-feature-card">
+              <div class="welcome-feature-icon is-map" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                  <path d="M10 17s5.2-4.6 5.2-8.7A5.2 5.2 0 004.8 8.3C4.8 12.4 10 17 10 17z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" />
+                  <circle cx="10" cy="8.3" r="1.8" stroke="currentColor" stroke-width="1.7" />
+                </svg>
+              </div>
+              <h4>GPS Heatmapa tréninků</h4>
+              <p>
+                Podívej se, kde celý tým nejvíc trénuje. Stahování GPS přímo z Intervals.icu jedním klikem i nahrávání <code>.gpx</code> nad OpenStreetMap a Mapy.com.
+              </p>
+              <button type="button" class="btn btn-ghost btn-sm welcome-demo-link" data-demo-tab="map">
+                Otevřít ukázku mapy →
+              </button>
+            </article>
+
+            <article class="welcome-feature-card">
+              <div class="welcome-feature-icon is-decisions" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                  <circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.75" />
+                  <circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.75" />
+                </svg>
+              </div>
+              <h4>Rozhodování (A vs. B)</h4>
+              <p>
+                Taktické modelové situace z kalendáře Intervals.icu, týmové hlasování, trenérova kontrola skrytá před spoilery a bonusové body do závodu.
+              </p>
+              <button type="button" class="btn btn-ghost btn-sm welcome-demo-link" data-demo-tab="decisions">
+                Otevřít ukázku rozhodování →
+              </button>
+            </article>
+
+            <article class="welcome-feature-card">
+              <div class="welcome-feature-icon is-plan" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                  <rect x="3.5" y="4.5" width="13" height="12" rx="2" stroke="currentColor" stroke-width="1.75" />
+                  <path d="M6.5 3v3m7-3v3M3.5 8.5h13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+                </svg>
+              </div>
+              <h4>Týmový plán &amp; Questy</h4>
+              <p>
+                Přehled nadcházejících tréninků a závodů celého týmu na 10 dní dopředu + automatické quest bonusy za splnění plánu.
+              </p>
+              <button type="button" class="btn btn-ghost btn-sm welcome-demo-link" data-demo-tab="plan">
+                Otevřít ukázku plánu →
+              </button>
+            </article>
+          </div>
+        </div>
+
+        <!-- How to Connect / Instructions -->
+        <div class="welcome-section">
+          <div class="welcome-section-head">
+            <h3>Jak to funguje a jak připojit tým</h3>
+            <span class="welcome-section-sub">Celé nastavení zabere asi 1 minutu</span>
+          </div>
+          <div class="welcome-steps-grid">
+            <div class="welcome-step-card">
+              <span class="welcome-step-num">1</span>
+              <h4>Založ soukromou místnost</h4>
+              <p>
+                Klikni na <strong>Založit vlastní místnost</strong> a zvol název týmu. Soukromé místnosti se veřejně nikde nevypisují — ostatní se připojí jen přes kód nebo pozvánku.
+              </p>
+            </div>
+            <div class="welcome-step-card">
+              <span class="welcome-step-num">2</span>
+              <h4>Připoj hráče z Intervals.icu</h4>
+              <p>
+                Nejjednodušší je <strong>přes Follow</strong>: správce vloží svůj 1 API klíč (<em>Intervals.icu → Settings → Developer Settings</em>) a zaškrtne sledované spoluhráče. Případně se každý připojí sám přes API klíč nebo CSV.
+              </p>
+            </div>
+            <div class="welcome-step-card">
+              <span class="welcome-step-num">3</span>
+              <h4>Pošli odkaz týmu a závoď</h4>
+              <p>
+                Pošleš pozvánku do chatu, spoluhráči si na telefonu i počítači vyberou své jméno a jedou. API klíče zůstávají zašifrované na serveru (AES-256-GCM) a nikomu se neposílají.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Main 5-Tab Navigation (top on desktop, sticky bottom bar on mobile) -->
       <nav class="main-nav" id="mainNav" role="tablist" aria-label="Hlavní sekce">
         <button
           type="button"

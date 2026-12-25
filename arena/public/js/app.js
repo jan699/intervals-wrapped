@@ -44,6 +44,7 @@ const LAYER_LABELS = {
 const AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 
 const state = {
+  viewMode: shouldShowWelcomeOnBoot() ? 'welcome' : 'room',
   roomCode: getInitialRoomCode(),
   activeTab: 'race',
   layer: 'all',
@@ -64,11 +65,25 @@ const state = {
   isAutoSyncing: false,
 };
 
+function shouldShowWelcomeOnBoot() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('room')) return false;
+  try {
+    return !localStorage.getItem('arena_last_room');
+  } catch {
+    return true;
+  }
+}
+
 function getInitialRoomCode() {
   const params = new URLSearchParams(window.location.search);
   const fromUrl = params.get('room');
   if (fromUrl) return fromUrl.toUpperCase();
-  return localStorage.getItem('arena_last_room') || 'DEMO-POLO';
+  try {
+    return localStorage.getItem('arena_last_room') || 'DEMO-POLO';
+  } catch {
+    return 'DEMO-POLO';
+  }
 }
 
 function getSavedPlayerToken(roomCode, playerId) {
@@ -210,6 +225,17 @@ async function apiFetch(url, options = {}) {
 
 // DOM Elements
 const els = {
+  brandHomeBtn: document.getElementById('brandHomeBtn'),
+  welcomeScreen: document.getElementById('welcomeScreen'),
+  welcomeCreateRoomBtn: document.getElementById('welcomeCreateRoomBtn'),
+  welcomeDemoBtn: document.getElementById('welcomeDemoBtn'),
+  welcomeEnterCodeForm: document.getElementById('welcomeEnterCodeForm'),
+  welcomeRoomCodeInput: document.getElementById('welcomeRoomCodeInput'),
+  welcomeEnterCodeBtn: document.getElementById('welcomeEnterCodeBtn'),
+  welcomeCodeError: document.getElementById('welcomeCodeError'),
+  welcomeSavedRoomsSection: document.getElementById('welcomeSavedRoomsSection'),
+  welcomeSavedRoomsGrid: document.getElementById('welcomeSavedRoomsGrid'),
+  welcomeDemoLinks: document.querySelectorAll('.welcome-demo-link'),
   roomTitle: document.getElementById('roomTitle'),
   roomCodeDisplay: document.getElementById('roomCodeDisplay'),
   roomSwitchBtn: document.getElementById('roomSwitchBtn'),
@@ -421,6 +447,85 @@ function showOvertakeBanner(text) {
 function setActiveAccent(layer) {
   const accent = LAYER_ACCENTS[layer] || LAYER_ACCENTS.water;
   document.documentElement.style.setProperty('--accent-active', accent);
+}
+
+async function renderWelcomeSavedRooms() {
+  if (!els.welcomeSavedRoomsSection || !els.welcomeSavedRoomsGrid) return;
+  const known = getKnownRoomCodes();
+  if (known.length === 0) {
+    els.welcomeSavedRoomsSection.hidden = true;
+    els.welcomeSavedRoomsGrid.innerHTML = '';
+    return;
+  }
+  try {
+    const data = await apiFetch(`/api/rooms?codes=${encodeURIComponent(known.join(','))}`);
+    const privateRooms = (data.rooms || []).filter((r) => !r.isDemo);
+    if (privateRooms.length === 0) {
+      els.welcomeSavedRoomsSection.hidden = true;
+      els.welcomeSavedRoomsGrid.innerHTML = '';
+      return;
+    }
+    els.welcomeSavedRoomsSection.hidden = false;
+    els.welcomeSavedRoomsGrid.innerHTML = privateRooms
+      .map((r) => {
+        const isAdmin = Boolean(getRoomAdminToken(r.code));
+        const badge = isAdmin ? ' · 👑 Správce' : '';
+        return `
+          <button type="button" class="welcome-saved-card" data-saved-room="${escapeHtml(r.code)}">
+            <div>
+              <strong>${escapeHtml(r.name)}</strong>
+              <div class="welcome-saved-meta">${r.playerCount} hráčů${badge}</div>
+            </div>
+            <span class="room-pill-code">${escapeHtml(r.code)}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    els.welcomeSavedRoomsGrid.querySelectorAll('.welcome-saved-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        enterRoom(btn.dataset.savedRoom);
+      });
+    });
+  } catch {
+    els.welcomeSavedRoomsSection.hidden = true;
+  }
+}
+
+function showWelcomeScreen() {
+  state.viewMode = 'welcome';
+  stopReplay();
+  closeHeaderMenu();
+  closePlayerDrawer();
+  document.body.classList.add('is-welcome');
+  if (els.welcomeScreen) els.welcomeScreen.hidden = false;
+  if (els.roomTitle) els.roomTitle.textContent = 'Online tréninková aréna pro Intervals.icu';
+  if (els.welcomeCodeError) els.welcomeCodeError.hidden = true;
+
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('room')) {
+    url.searchParams.delete('room');
+    window.history.replaceState({}, '', url.toString());
+  }
+
+  renderWelcomeSavedRooms();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+async function enterRoom(roomCode, { tab = 'race' } = {}) {
+  const cleanCode = String(roomCode || 'DEMO-POLO')
+    .trim()
+    .toUpperCase();
+  state.viewMode = 'room';
+  state.roomCode = cleanCode || 'DEMO-POLO';
+  document.body.classList.remove('is-welcome');
+  if (els.welcomeScreen) els.welcomeScreen.hidden = true;
+  switchMainTab(tab);
+  await loadRaceSnapshot();
+  if (tab === 'map') {
+    gpsMapView.load({ force: true, autoFit: true }).then(() => gpsMapView.invalidateSize());
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function updateUrlRoom(code) {
@@ -1804,9 +1909,15 @@ function closeJoinModal() {
 }
 
 // Room Modal
-async function openRoomModal() {
+async function openRoomModal({ focusCreate = false } = {}) {
   els.roomError.hidden = true;
   els.roomModalBackdrop.hidden = false;
+  if (focusCreate && els.newRoomName) {
+    requestAnimationFrame(() => {
+      els.newRoomName.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      els.newRoomName.focus();
+    });
+  }
   try {
     const known = getKnownRoomCodes();
     const roomsUrl =
@@ -1870,9 +1981,8 @@ async function openRoomModal() {
 
     els.roomList.querySelectorAll('.room-list-item').forEach((item) => {
       item.addEventListener('click', () => {
-        state.roomCode = item.dataset.roomCode;
         els.roomModalBackdrop.hidden = true;
-        loadRaceSnapshot();
+        enterRoom(item.dataset.roomCode);
       });
     });
 
@@ -1881,9 +1991,8 @@ async function openRoomModal() {
         e.stopPropagation();
         const code = btn.dataset.roomCode;
         els.roomModalBackdrop.hidden = true;
-        if (state.roomCode !== code) {
-          state.roomCode = code;
-          await loadRaceSnapshot();
+        if (state.viewMode === 'welcome' || state.roomCode !== code) {
+          await enterRoom(code);
         }
         openAdminModal();
       });
@@ -2525,10 +2634,9 @@ els.enterCodeForm.addEventListener('submit', async (e) => {
   els.roomError.hidden = true;
   try {
     await apiFetch(`/api/rooms/${encodeURIComponent(code)}/race`);
-    state.roomCode = code;
     els.roomModalBackdrop.hidden = true;
     els.enterRoomCodeInput.value = '';
-    await loadRaceSnapshot();
+    await enterRoom(code);
   } catch (err) {
     els.roomError.textContent = err.message;
     els.roomError.hidden = false;
@@ -2636,7 +2744,6 @@ els.createRoomForm.addEventListener('submit', async (e) => {
         selectedAthletes,
       }),
     });
-    state.roomCode = res.room.code;
     rememberKnownRoom(res.room.code);
     if (res.roomAdminToken) {
       saveRoomAdminToken(res.room.code, res.roomAdminToken);
@@ -2647,7 +2754,7 @@ els.createRoomForm.addEventListener('submit', async (e) => {
     loadedFollowedAthletes = [];
     renderFollowedPicker();
     els.roomModalBackdrop.hidden = true;
-    await loadRaceSnapshot();
+    await enterRoom(res.room.code);
     const importInfo =
       res.importedCount > 0 ? ` Načteno ${res.importedCount} sledovaných hráčů.` : '';
     showToast(`Místnost ${res.room.code} vytvořena! Máš status Správce (👑).${importInfo}`);
@@ -3017,6 +3124,69 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+if (els.brandHomeBtn) {
+  els.brandHomeBtn.addEventListener('click', () => {
+    if (state.viewMode === 'welcome') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    showWelcomeScreen();
+  });
+}
+
+if (els.welcomeDemoBtn) {
+  els.welcomeDemoBtn.addEventListener('click', () => {
+    enterRoom('DEMO-POLO', { tab: 'race' });
+  });
+}
+
+if (els.welcomeCreateRoomBtn) {
+  els.welcomeCreateRoomBtn.addEventListener('click', () => {
+    openRoomModal({ focusCreate: true });
+  });
+}
+
+if (els.welcomeDemoLinks) {
+  els.welcomeDemoLinks.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      enterRoom('DEMO-POLO', { tab: btn.dataset.demoTab || 'race' });
+    });
+  });
+}
+
+if (els.welcomeEnterCodeForm) {
+  els.welcomeEnterCodeForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = (els.welcomeRoomCodeInput?.value || '').trim().toUpperCase();
+    if (!code) return;
+    if (els.welcomeCodeError) els.welcomeCodeError.hidden = true;
+    if (els.welcomeEnterCodeBtn) {
+      els.welcomeEnterCodeBtn.disabled = true;
+      els.welcomeEnterCodeBtn.textContent = 'Hledám…';
+    }
+    try {
+      await apiFetch(`/api/rooms/${encodeURIComponent(code)}/race`);
+      if (els.welcomeRoomCodeInput) els.welcomeRoomCodeInput.value = '';
+      await enterRoom(code);
+    } catch (err) {
+      if (els.welcomeCodeError) {
+        els.welcomeCodeError.textContent = err.message;
+        els.welcomeCodeError.hidden = false;
+      }
+    } finally {
+      if (els.welcomeEnterCodeBtn) {
+        els.welcomeEnterCodeBtn.disabled = false;
+        els.welcomeEnterCodeBtn.textContent = 'Vstoupit';
+      }
+    }
+  });
+}
+
 // Boot
 initColorPicker();
-loadRaceSnapshot();
+if (state.viewMode === 'welcome') {
+  showWelcomeScreen();
+} else {
+  enterRoom(state.roomCode);
+}
+
