@@ -551,6 +551,41 @@ export class StatsView {
       .join('');
 
     // Interactive player filter chips
+    const me = this.getDevicePlayer?.();
+    const focusPlayer =
+      (me && allSeries.find((s) => s.playerId === me.id)) || allSeries[0];
+    const hasHidden = this.hiddenSeriesIds.size > 0;
+    const isSingleFocus =
+      allSeries.length >= 3 && this.hiddenSeriesIds.size >= allSeries.length - 1;
+    let quickChipHtml = '';
+    if (allSeries.length >= 3 && focusPlayer) {
+      const focusLabel =
+        me && focusPlayer.playerId === me.id
+          ? 'Jen já'
+          : `Jen ${escapeHtml(String(focusPlayer.name || '').split(' ')[0] || '1.')}`;
+      quickChipHtml = `
+        <button
+          type="button"
+          class="curve-chip is-quick-toggle ${isSingleFocus ? 'is-active' : ''}"
+          data-quick-curves-toggle="1"
+          aria-pressed="${String(isSingleFocus)}"
+        >
+          ${isSingleFocus ? 'Zobrazit všechny' : focusLabel}
+        </button>
+      `;
+      if (hasHidden && !isSingleFocus) {
+        quickChipHtml += `
+          <button
+            type="button"
+            class="curve-chip is-quick-toggle"
+            data-quick-curves-reset="1"
+          >
+            Všichni
+          </button>
+        `;
+      }
+    }
+
     const chipsHtml = allSeries
       .map((s) => {
         const hidden = this.hiddenSeriesIds.has(s.playerId);
@@ -590,13 +625,35 @@ export class StatsView {
         <div class="chart-tooltip" id="tssChartTooltip" hidden></div>
       </div>
       <div class="curve-chips" aria-label="Filtrovat hráče v grafu">
-        ${chipsHtml}
+        ${quickChipHtml}${chipsHtml}
       </div>
     `;
 
+    // Wire quick toggle & reset chips
+    const quickToggleBtn = wrap.querySelector('[data-quick-curves-toggle]');
+    if (quickToggleBtn && focusPlayer) {
+      quickToggleBtn.addEventListener('click', () => {
+        if (this.hiddenSeriesIds.size >= allSeries.length - 1) {
+          this.hiddenSeriesIds.clear();
+        } else {
+          this.hiddenSeriesIds = new Set(
+            allSeries.filter((s) => s.playerId !== focusPlayer.playerId).map((s) => s.playerId)
+          );
+        }
+        this.renderTssCurves();
+      });
+    }
+    const quickResetBtn = wrap.querySelector('[data-quick-curves-reset]');
+    if (quickResetBtn) {
+      quickResetBtn.addEventListener('click', () => {
+        this.hiddenSeriesIds.clear();
+        this.renderTssCurves();
+      });
+    }
+
     // Wire chip toggling & hover focus
     const seriesEls = wrap.querySelectorAll('.curve-series');
-    wrap.querySelectorAll('.curve-chip').forEach((chip) => {
+    wrap.querySelectorAll('.curve-chip[data-player-id]').forEach((chip) => {
       const pid = chip.dataset.playerId;
       chip.addEventListener('click', () => {
         if (this.hiddenSeriesIds.has(pid)) {

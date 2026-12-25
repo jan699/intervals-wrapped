@@ -64,6 +64,80 @@
           </div>
         </button>
 
+        <!-- Main 5-Tab Navigation (integrated in topbar on wide desktop, wrapped row on tablet, sticky bottom bar on mobile) -->
+        <nav class="main-nav" id="mainNav" role="tablist" aria-label="Hlavní sekce">
+          <button
+            type="button"
+            class="main-nav-tab is-active"
+            role="tab"
+            aria-selected="true"
+            data-main-tab="race"
+            id="mainTab-race"
+          >
+            <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4 17V4m0 1h10l-2.2 3.5L14 12H4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Závod</span>
+          </button>
+          <button
+            type="button"
+            class="main-nav-tab"
+            role="tab"
+            aria-selected="false"
+            data-main-tab="stats"
+            id="mainTab-stats"
+          >
+            <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4 15.5V10m4 5.5V6.5m4 9V11.5m4 4V4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+            <span>Statistiky</span>
+          </button>
+          <button
+            type="button"
+            class="main-nav-tab"
+            role="tab"
+            aria-selected="false"
+            data-main-tab="map"
+            id="mainTab-map"
+          >
+            <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M10 17s5.2-4.6 5.2-8.7A5.2 5.2 0 004.8 8.3C4.8 12.4 10 17 10 17z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" />
+              <circle cx="10" cy="8.3" r="1.8" stroke="currentColor" stroke-width="1.7" />
+            </svg>
+            <span>Mapa</span>
+          </button>
+          <button
+            type="button"
+            class="main-nav-tab"
+            role="tab"
+            aria-selected="false"
+            data-main-tab="decisions"
+            id="mainTab-decisions"
+          >
+            <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4 5.5A2.5 2.5 0 016.5 3h7A2.5 2.5 0 0116 5.5v6a2.5 2.5 0 01-2.5 2.5H9l-3.5 3v-3H6.5A2.5 2.5 0 014 11.5v-6z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" />
+              <path d="M7.5 8.5h5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+            <span>Rozhodování</span>
+            <span class="nav-badge" id="navDecisionsBadge" hidden>0</span>
+          </button>
+          <button
+            type="button"
+            class="main-nav-tab"
+            role="tab"
+            aria-selected="false"
+            data-main-tab="plan"
+            id="mainTab-plan"
+          >
+            <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <rect x="3.5" y="4.5" width="13" height="12" rx="2" stroke="currentColor" stroke-width="1.75" />
+              <path d="M7 2.8v3M13 2.8v3M3.5 8.5h13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+            <span class="nav-label-full">Plán &amp; Questy</span>
+            <span class="nav-label-short">Plán</span>
+          </button>
+        </nav>
+
         <div class="topbar-actions">
           <button
             type="button"
@@ -83,9 +157,27 @@
           >
             <span class="sync-dot" id="syncDot"></span>
             <span class="sync-btn-text">
-              <span>Synchronizovat</span>
+              <span class="sync-label-full">Synchronizovat</span>
+              <span class="sync-label-short">Sync</span>
               <small class="sync-btn-sub" id="lastSyncedLabel">Aktualizováno</small>
             </span>
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-ghost theme-toggle-btn"
+            id="themeToggleBtn"
+            aria-label="Přepnout tmavý nebo světlý režim"
+            aria-pressed="false"
+            title="Přepnout tmavý / světlý režim"
+          >
+            <svg class="ui-icon theme-icon-moon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M16.2 12.4A6.7 6.7 0 017.6 3.8a6.7 6.7 0 108.6 8.6z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" />
+            </svg>
+            <svg class="ui-icon theme-icon-sun" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.4" stroke="currentColor" stroke-width="1.75" />
+              <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
           </button>
 
           <div class="header-menu-wrap" id="headerMenuWrap">
@@ -194,6 +286,27 @@
                 <span class="menu-item-text">
                   <strong>Karta výsledků (PNG)</strong>
                   <small>Obrázek pořadí do týmového chatu</small>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                class="menu-item-btn"
+                id="themeMenuBtn"
+                role="menuitem"
+              >
+                <span class="menu-item-icon" aria-hidden="true">
+                  <svg class="ui-icon theme-icon-moon" viewBox="0 0 20 20" fill="none">
+                    <path d="M16.2 12.4A6.7 6.7 0 017.6 3.8a6.7 6.7 0 108.6 8.6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+                  </svg>
+                  <svg class="ui-icon theme-icon-sun" viewBox="0 0 20 20" fill="none">
+                    <circle cx="10" cy="10" r="3.4" stroke="currentColor" stroke-width="1.7" />
+                    <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                  </svg>
+                </span>
+                <span class="menu-item-text">
+                  <strong id="themeMenuLabel">Tmavý režim</strong>
+                  <small id="themeMenuSub">Přepnout vzhled aplikace</small>
                 </span>
               </button>
 
@@ -436,79 +549,6 @@
         </div>
       </section>
 
-      <!-- Main 5-Tab Navigation (top on desktop, sticky bottom bar on mobile) -->
-      <nav class="main-nav" id="mainNav" role="tablist" aria-label="Hlavní sekce">
-        <button
-          type="button"
-          class="main-nav-tab is-active"
-          role="tab"
-          aria-selected="true"
-          data-main-tab="race"
-          id="mainTab-race"
-        >
-          <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M4 17V4m0 1h10l-2.2 3.5L14 12H4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-          <span>Závod</span>
-        </button>
-        <button
-          type="button"
-          class="main-nav-tab"
-          role="tab"
-          aria-selected="false"
-          data-main-tab="stats"
-          id="mainTab-stats"
-        >
-          <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M4 15.5V10m4 5.5V6.5m4 9V11.5m4 4V4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-          </svg>
-          <span>Statistiky</span>
-        </button>
-        <button
-          type="button"
-          class="main-nav-tab"
-          role="tab"
-          aria-selected="false"
-          data-main-tab="map"
-          id="mainTab-map"
-        >
-          <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M10 17s5.2-4.6 5.2-8.7A5.2 5.2 0 004.8 8.3C4.8 12.4 10 17 10 17z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" />
-            <circle cx="10" cy="8.3" r="1.8" stroke="currentColor" stroke-width="1.7" />
-          </svg>
-          <span>Mapa</span>
-        </button>
-        <button
-          type="button"
-          class="main-nav-tab"
-          role="tab"
-          aria-selected="false"
-          data-main-tab="decisions"
-          id="mainTab-decisions"
-        >
-          <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M4 5.5A2.5 2.5 0 016.5 3h7A2.5 2.5 0 0116 5.5v6a2.5 2.5 0 01-2.5 2.5H9l-3.5 3v-3H6.5A2.5 2.5 0 014 11.5v-6z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" />
-            <path d="M7.5 8.5h5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
-          </svg>
-          <span>Rozhodování</span>
-          <span class="nav-badge" id="navDecisionsBadge" hidden>0</span>
-        </button>
-        <button
-          type="button"
-          class="main-nav-tab"
-          role="tab"
-          aria-selected="false"
-          data-main-tab="plan"
-          id="mainTab-plan"
-        >
-          <svg class="ui-icon main-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <rect x="3.5" y="4.5" width="13" height="12" rx="2" stroke="currentColor" stroke-width="1.75" />
-            <path d="M7 2.8v3M13 2.8v3M3.5 8.5h13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
-          </svg>
-          <span>Plán &amp; Questy</span>
-        </button>
-      </nav>
-
       <!-- TAB 1: RACE VIEW -->
       <div class="main-view" id="view-race" role="tabpanel" aria-labelledby="mainTab-race">
         <!-- Control Bar: Sport Layers + Period + Metric -->
@@ -651,7 +691,7 @@
               <button type="button" class="seg-btn" data-period="season">Sezóna</button>
             </div>
 
-            <label class="select-wrap" for="metricSelect">
+            <label class="select-wrap metric-select-wrap" for="metricSelect">
               <span class="sr-only">Metrika závodu</span>
               <select id="metricSelect" class="metric-select">
                 <option value="load">Zátěž (Load / TSS)</option>
