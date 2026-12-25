@@ -1,4 +1,116 @@
 import { classifySportLayer, formatIsoDate } from './analytics.js';
+import { computeTrackBounds, encodePolyline } from './gpx.js';
+
+const DEMO_GPS_ROUTES = {
+  water: [
+    // Vltava – Troja / Císařský ostrov canoe polo & kayak channel
+    [
+      [50.1165, 14.4142],
+      [50.1159, 14.4178],
+      [50.1152, 14.4225],
+      [50.1144, 14.4268],
+      [50.1137, 14.4310],
+      [50.1142, 14.4342],
+      [50.1151, 14.4295],
+      [50.1158, 14.4235],
+      [50.1166, 14.4172],
+      [50.1165, 14.4142],
+    ],
+    // Vltava – Podolí / Vyšehrad / Císařská louka
+    [
+      [50.0568, 14.4136],
+      [50.0525, 14.4128],
+      [50.0472, 14.4119],
+      [50.0418, 14.4098],
+      [50.0365, 14.4075],
+      [50.0422, 14.4105],
+      [50.0490, 14.4126],
+      [50.0568, 14.4136],
+    ],
+  ],
+  cycling: [
+    // Praha Podolí → Zbraslav → Dobřichovice → Karlštejn loop
+    [
+      [50.0555, 14.4165],
+      [50.0340, 14.4060],
+      [50.0040, 14.4005],
+      [49.9720, 14.3910],
+      [49.9510, 14.3540],
+      [49.9355, 14.3020],
+      [49.9300, 14.2480],
+      [49.9385, 14.1885],
+      [49.9610, 14.2190],
+      [49.9870, 14.2740],
+      [50.0120, 14.3390],
+      [50.0410, 14.3870],
+      [50.0555, 14.4165],
+    ],
+    // Troja → Klecany → Máslovice → Kralupy river gravel
+    [
+      [50.1168, 14.4145],
+      [50.1320, 14.4010],
+      [50.1510, 14.3945],
+      [50.1760, 14.3850],
+      [50.2030, 14.3690],
+      [50.2145, 14.3980],
+      [50.1840, 14.4210],
+      [50.1520, 14.4280],
+      [50.1168, 14.4145],
+    ],
+  ],
+  running: [
+    // Stromovka park loop
+    [
+      [50.1045, 14.4165],
+      [50.1072, 14.4198],
+      [50.1096, 14.4242],
+      [50.1088, 14.4295],
+      [50.1058, 14.4310],
+      [50.1032, 14.4265],
+      [50.1028, 14.4202],
+      [50.1045, 14.4165],
+    ],
+    // Divoká Šárka trail
+    [
+      [50.0980, 14.3180],
+      [50.1012, 14.3245],
+      [50.1035, 14.3330],
+      [50.1018, 14.3420],
+      [50.0978, 14.3385],
+      [50.0962, 14.3270],
+      [50.0980, 14.3180],
+    ],
+  ],
+  nordic: [
+    // Jizerská magistrála – Bedřichov → Nová Louka → Kristiánov → Hřebínek
+    [
+      [50.7932, 15.1445],
+      [50.8058, 15.1540],
+      [50.8165, 15.1665],
+      [50.8240, 15.1920],
+      [50.8360, 15.2110],
+      [50.8445, 15.1880],
+      [50.8315, 15.1620],
+      [50.8140, 15.1460],
+      [50.7932, 15.1445],
+    ],
+  ],
+};
+
+function buildDemoGpsForLayer(layer, rand) {
+  const pool = DEMO_GPS_ROUTES[layer];
+  if (!pool || pool.length === 0) return null;
+  const base = pool[Math.floor(rand() * pool.length)];
+  const jitter = layer === 'water' ? 0.00028 : layer === 'running' ? 0.00035 : 0.00065;
+  const pts = base.map(([lat, lon]) => [
+    Math.round((lat + (rand() - 0.5) * jitter) * 1e5) / 1e5,
+    Math.round((lon + (rand() - 0.5) * jitter) * 1e5) / 1e5,
+  ]);
+  return {
+    polyline: encodePolyline(pts),
+    bounds: computeTrackBounds(pts),
+  };
+}
 
 /**
  * Deterministic PRNG (Mulberry32) so the demo room is realistic, lively,
@@ -178,17 +290,22 @@ export function createDemoRoom(referenceDate = new Date()) {
               ? baseStartMin + (rand() - 0.5) * 18
               : 7 * 60 + Math.floor(rand() * 13) * 55;
 
+          const actLayer = classifySportLayer(tpl.type, tpl.name);
+          const isOutdoor = tpl.type !== 'VirtualRide' && actLayer !== 'strength';
+          const gps = isOutdoor ? buildDemoGpsForLayer(actLayer, rand) : null;
+
           activities.push({
             id: `${spec.id}-${dateStr}-${tpl.type}-${activities.length}`,
             date: dateStr,
             start_date_local: formatStartTimestamp(dateStr, startMin),
             type: tpl.type,
             name: tpl.name,
-            layer: classifySportLayer(tpl.type, tpl.name),
+            layer: actLayer,
             moving_time: Math.round(mins * 60),
             distance,
             icu_training_load: load,
             average_heartrate: Math.round(132 + rand() * 32),
+            ...(gps ? { polyline: gps.polyline, bounds: gps.bounds, gpsChecked: true, gpsSource: 'demo' } : {}),
           });
         }
       };

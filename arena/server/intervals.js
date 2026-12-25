@@ -1,4 +1,5 @@
 import { classifySportLayer, formatIsoDate } from './analytics.js';
+import { computeTrackBounds, encodePolyline, sanitizeLatLngs, simplifyTrack } from './gpx.js';
 
 const INTERVALS_BASE = 'https://intervals.icu/api/v1';
 
@@ -52,10 +53,12 @@ export function normalizeActivityRecord(raw) {
   const type = String(raw.type || 'Workout').trim();
   const name = String(raw.name || type).trim();
   const description = String(raw.description || '').trim().slice(0, 2000);
+  const source = raw.source ? String(raw.source).trim().toUpperCase() : null;
   return {
     id: String(raw.id || `${date}-${type}-${Math.random().toString(36).slice(2, 7)}`),
     date,
     ...(startDateLocal ? { start_date_local: startDateLocal } : {}),
+    ...(source ? { source } : {}),
     type,
     name,
     description,
@@ -64,6 +67,10 @@ export function normalizeActivityRecord(raw) {
     distance: Number(raw.distance ?? 0) || 0,
     icu_training_load: Number(raw.icu_training_load ?? raw.training_load ?? raw.load ?? 0) || 0,
     average_heartrate: Number(raw.average_heartrate ?? 0) || 0,
+    ...(raw.polyline ? { polyline: String(raw.polyline) } : {}),
+    ...(Array.isArray(raw.bounds) && raw.bounds.length === 4 ? { bounds: raw.bounds } : {}),
+    ...(raw.gpsChecked ? { gpsChecked: true } : {}),
+    ...(raw.gpsSource ? { gpsSource: String(raw.gpsSource) } : {}),
   };
 }
 
@@ -372,6 +379,155 @@ export async function syncAthleteFromIntervals({
     events,
     omittedStravaCount: Math.max(0, rawActivities.length - validRaw.length),
   };
+}
+
+const INDOOR_NON_GPS_TYPES = new Set([
+  'VirtualRide',
+  'VirtualRun',
+  'VirtualRow',
+  'Treadmill',
+  'WeightTraining',
+  'Crossfit',
+  'Yoga',
+  'Pilates',
+  'Workout',
+  'RockClimbing',
+  'HighIntensityIntervalTraining',
+  'Elliptical',
+  'StairStepper',
+  'Other',
+]);
+
+export function isGpsCandidateActivity(act) {
+  if (!act || !act.id) return false;
+  if (act.gpsSource === 'gpx' || act.polyline) return false;
+  if (String(act.id).startsWith('gpx-') || String(act.id).startsWith('demo-')) return false;
+  if (String(act.source || '').toUpperCase() === 'STRAVA') return false;
+  if (INDOOR_NON_GPS_TYPES.has(String(act.type || '').trim())) return false;
+  if (Number(act.distance || 0) < 100) return false;
+  return true;
+}
+
+/**
+ * Fetches simplified GPS polyline & bounds for a single Intervals.icu activity via
+ * GET /api/v1/activity/{id}/map.
+ */
+export async function fetchActivityMapFromIntervals({ activityId, apiKey }) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey || !activityId) return null;
+  const authHeader = buildAuthHeader(cleanKey);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(
+      `${INTERVALS_BASE}/activity/${encodeURIComponent(String(activityId))}/map`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: authHeader,
+          Accept: 'application/json',
+          'User-Agent': 'IntervalsArena/1.0',
+        },
+        signal: controller.signal,
+      }
+    );
+
+    if (res.status === 404 || res.status === 204) {
+      return { polyline: null, bounds: null };
+    }
+    if (res.status === 429) {
+      const err = new Error('Intervals.icu rate limit (HTTP 429)');
+      err.status = 429;
+      throw err;
+    }
+    if (!res.ok) {
+      return { polyline: null, bounds: null };
+    }
+
+    const data = await res.json().catch(() => null);
+    const rawLatLngs = Array.isArray(data?.latlngs)
+      ? data.latlngs
+      : Array.isArray(data?.route)
+      ? data.route
+      : Array.isArray(data)
+      ? data
+      : [];
+
+    const clean = sanitizeLatLngs(rawLatLngs);
+    if (clean.length < 2) {
+      return { polyline: null, bounds: null };
+    }
+
+    const simplified = simplifyTrack(clean, { toleranceDeg: 0.00018, maxPoints: 110 });
+    return {
+      polyline: encodePolyline(simplified),
+      bounds: computeTrackBounds(simplified),
+    };
+  } catch (err) {
+    if (err.status === 429) throw err;
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Incrementally fetches missing GPS tracks for outdoor activities in throttled batches,
+ * mutating the activity records in-place with polyline/bounds/gpsChecked.
+ */
+export async function syncMissingGpsTracks({
+  activities,
+  apiKey,
+  maxPerSync = 35,
+  fetchMapFn = fetchActivityMapFromIntervals,
+}) {
+  if (!Array.isArray(activities) || !apiKey) {
+    return { checkedCount: 0, withGpsCount: 0, remainingCount: 0 };
+  }
+
+  const pending = activities
+    .filter((a) => !a.gpsChecked && isGpsCandidateActivity(a))
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  const batch = pending.slice(0, maxPerSync);
+  let checkedCount = 0;
+  let withGpsCount = 0;
+
+  const CONCURRENCY = 4;
+  for (let i = 0; i < batch.length; i += CONCURRENCY) {
+    const slice = batch.slice(i, i + CONCURRENCY);
+    let hitRateLimit = false;
+
+    await Promise.all(
+      slice.map(async (act) => {
+        try {
+          const mapData = await fetchMapFn({ activityId: act.id, apiKey });
+          if (mapData === null) return; // transient error -> retry next time
+          act.gpsChecked = true;
+          checkedCount += 1;
+          if (mapData.polyline) {
+            act.polyline = mapData.polyline;
+            act.bounds = mapData.bounds;
+            act.gpsSource = 'intervals';
+            withGpsCount += 1;
+          }
+        } catch (err) {
+          if (err?.status === 429) {
+            hitRateLimit = true;
+          }
+        }
+      })
+    );
+
+    if (hitRateLimit) break;
+    if (i + CONCURRENCY < batch.length) {
+      await new Promise((r) => setTimeout(r, 120));
+    }
+  }
+
+  const remainingCount = activities.filter((a) => !a.gpsChecked && isGpsCandidateActivity(a)).length;
+  return { checkedCount, withGpsCount, remainingCount };
 }
 
 /**

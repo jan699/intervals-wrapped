@@ -8,6 +8,7 @@ import {
 import { RaceCanvas } from './raceCanvas.js';
 import { StatsView } from './statsView.js';
 import { generateShareCard } from './shareCard.js';
+import { GpsMapView } from './gpsMapView.js';
 
 const COLOR_OPTIONS = [
   '#0EA5E9',
@@ -163,8 +164,22 @@ const els = {
   navDecisionsBadge: document.getElementById('navDecisionsBadge'),
   viewRace: document.getElementById('view-race'),
   viewStats: document.getElementById('view-stats'),
+  viewMap: document.getElementById('view-map'),
   viewDecisions: document.getElementById('view-decisions'),
   viewPlan: document.getElementById('view-plan'),
+  mapLayerSelect: document.getElementById('mapLayerSelect'),
+  mapBasemapSelect: document.getElementById('mapBasemapSelect'),
+  mapModeBtns: document.querySelectorAll('#mapModeGroup .seg-btn'),
+  mapPeriodBtns: document.querySelectorAll('#mapPeriodGroup .seg-btn'),
+  mapStatusText: document.getElementById('mapStatusText'),
+  mapHeatLegend: document.getElementById('mapHeatLegend'),
+  mapFitBoundsBtn: document.getElementById('mapFitBoundsBtn'),
+  mapSyncGpsBtn: document.getElementById('mapSyncGpsBtn'),
+  mapUploadGpxBtn: document.getElementById('mapUploadGpxBtn'),
+  mapGpxFileInput: document.getElementById('mapGpxFileInput'),
+  gpsMapCanvas: document.getElementById('gpsMapCanvas'),
+  mapPlayerChips: document.getElementById('mapPlayerChips'),
+  mapyKeyHint: document.getElementById('mapyKeyHint'),
   statsLayerSelect: document.getElementById('statsLayerSelect'),
   statsPeriodBtns: document.querySelectorAll('#statsPeriodGroup .seg-btn'),
   statsPieMetricSelect: document.getElementById('statsPieMetricSelect'),
@@ -307,6 +322,15 @@ const statsView = new StatsView(els, {
   getDevicePlayer: () => getResolvedDevicePlayer(),
 });
 
+const gpsMapView = new GpsMapView(els, {
+  apiFetch,
+  showToast,
+  getRoomCode: () => state.roomCode,
+  getLayer: () => state.layer,
+  getPeriod: () => state.period,
+  getDevicePlayer: () => getResolvedDevicePlayer(),
+});
+
 let toastTimer = null;
 function showToast(message) {
   els.toast.textContent = message;
@@ -365,6 +389,11 @@ async function loadRaceSnapshot({ keepFrame = false } = {}) {
     renderQuestsBoard();
     renderCurrentFrame();
     statsView.update(data);
+    if (state.activeTab === 'map') {
+      gpsMapView.load({ force: true });
+    } else {
+      gpsMapView.lastLoadedSignature = null;
+    }
     maybePromptDeviceIdentity();
     maybeAutoSyncRoom();
   } catch (err) {
@@ -2093,7 +2122,7 @@ if (els.headerMenuBtn && els.headerMenuDropdown) {
 }
 
 function switchMainTab(tabName) {
-  const valid = ['race', 'stats', 'decisions', 'plan'].includes(tabName) ? tabName : 'race';
+  const valid = ['race', 'stats', 'map', 'decisions', 'plan'].includes(tabName) ? tabName : 'race';
   state.activeTab = valid;
 
   els.mainNavTabs.forEach((btn) => {
@@ -2104,6 +2133,7 @@ function switchMainTab(tabName) {
 
   if (els.viewRace) els.viewRace.hidden = valid !== 'race';
   if (els.viewStats) els.viewStats.hidden = valid !== 'stats';
+  if (els.viewMap) els.viewMap.hidden = valid !== 'map';
   if (els.viewDecisions) els.viewDecisions.hidden = valid !== 'decisions';
   if (els.viewPlan) els.viewPlan.hidden = valid !== 'plan';
 
@@ -2111,6 +2141,8 @@ function switchMainTab(tabName) {
     requestAnimationFrame(() => renderCurrentFrame());
   } else if (valid === 'stats' && state.snapshot) {
     statsView.update(state.snapshot);
+  } else if (valid === 'map') {
+    gpsMapView.load({ autoFit: !gpsMapView.hasFittedOnce }).then(() => gpsMapView.invalidateSize());
   }
 }
 
@@ -2143,6 +2175,9 @@ function switchLayer(targetLayer) {
   if (els.statsLayerSelect) {
     els.statsLayerSelect.value = targetLayer;
   }
+  if (els.mapLayerSelect) {
+    els.mapLayerSelect.value = targetLayer;
+  }
   setLayerDropdownOpen(false);
   loadRaceSnapshot();
 }
@@ -2152,6 +2187,9 @@ function switchPeriod(targetPeriod) {
   els.periodBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.period === targetPeriod));
   if (els.statsPeriodBtns) {
     els.statsPeriodBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.period === targetPeriod));
+  }
+  if (els.mapPeriodBtns) {
+    els.mapPeriodBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.period === targetPeriod));
   }
   loadRaceSnapshot();
 }
@@ -2186,6 +2224,12 @@ if (els.statsLayerSelect) {
   });
 }
 
+if (els.mapLayerSelect) {
+  els.mapLayerSelect.addEventListener('change', () => {
+    switchLayer(els.mapLayerSelect.value);
+  });
+}
+
 if (els.planFilterSelect) {
   els.planFilterSelect.addEventListener('change', () => {
     state.planLayer = els.planFilterSelect.value;
@@ -2207,6 +2251,12 @@ els.periodBtns.forEach((btn) => {
 
 if (els.statsPeriodBtns) {
   els.statsPeriodBtns.forEach((btn) => {
+    btn.addEventListener('click', () => switchPeriod(btn.dataset.period));
+  });
+}
+
+if (els.mapPeriodBtns) {
+  els.mapPeriodBtns.forEach((btn) => {
     btn.addEventListener('click', () => switchPeriod(btn.dataset.period));
   });
 }

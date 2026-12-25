@@ -111,10 +111,17 @@ export class ArenaStore {
       return;
     }
 
-    // Upgrade legacy DEMO-POLO demo players that were saved before calendar events / decisions existed
+    // Upgrade legacy DEMO-POLO demo players that were saved before calendar events / decisions / GPS tracks existed
     const needsUpgrade =
       (Array.isArray(existing.players) &&
-        existing.players.some((p) => p.isDemo && (!Array.isArray(p.events) || p.events.length === 0))) ||
+        existing.players.some(
+          (p) =>
+            p.isDemo &&
+            (!Array.isArray(p.events) ||
+              p.events.length === 0 ||
+              !Array.isArray(p.activities) ||
+              !p.activities.some((a) => Boolean(a.polyline)))
+        )) ||
       !existing.decisionAnswers;
     if (needsUpgrade) {
       const fresh = createDemoRoom();
@@ -281,7 +288,9 @@ export class ArenaStore {
       existing.hidden = false;
       if (encryptedApiKey) existing.encryptedApiKey = encryptedApiKey;
       if (payload.athleteId) existing.athleteId = payload.athleteId;
-      existing.activities = payload.activities || existing.activities;
+      existing.activities = payload.activities
+        ? this.mergeActivitiesPreservingGps(existing.activities, payload.activities)
+        : existing.activities;
       existing.wellness = payload.wellness || existing.wellness;
       existing.events = payload.events || existing.events || [];
       existing.omittedStravaCount = payload.omittedStravaCount ?? existing.omittedStravaCount ?? 0;
@@ -316,6 +325,67 @@ export class ArenaStore {
     return { player, playerToken };
   }
 
+  mergeActivitiesPreservingGps(existingActivities = [], incomingActivities = []) {
+    const existingById = new Map();
+    const manualGpx = [];
+    for (const act of Array.isArray(existingActivities) ? existingActivities : []) {
+      if (!act) continue;
+      if (act.id) existingById.set(String(act.id), act);
+      if (act.gpsSource === 'gpx') manualGpx.push(act);
+    }
+
+    const seenIds = new Set();
+    const merged = (Array.isArray(incomingActivities) ? incomingActivities : []).map((act) => {
+      const id = String(act.id || '');
+      if (id) seenIds.add(id);
+      const prev = id ? existingById.get(id) : null;
+      if (!prev) return act;
+      return {
+        ...act,
+        ...(act.polyline ? {} : prev.polyline ? { polyline: prev.polyline } : {}),
+        ...(act.bounds ? {} : prev.bounds ? { bounds: prev.bounds } : {}),
+        ...(act.gpsChecked || prev.gpsChecked ? { gpsChecked: true } : {}),
+        ...(act.gpsSource ? {} : prev.gpsSource ? { gpsSource: prev.gpsSource } : {}),
+      };
+    });
+
+    for (const gpxAct of manualGpx) {
+      if (!seenIds.has(String(gpxAct.id))) {
+        merged.push(gpxAct);
+      }
+    }
+    return merged;
+  }
+
+  appendPlayerGpxActivities(roomCode, playerId, gpxActivities = []) {
+    const room = this.getRoom(roomCode);
+    if (!room) throw new Error('Místnost nebyla nalezena.');
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) throw new Error('Hráč nebyl nalezen.');
+    if (!Array.isArray(player.activities)) player.activities = [];
+
+    let addedCount = 0;
+    for (const item of gpxActivities) {
+      if (!item || !item.polyline) continue;
+      // Avoid exact duplicate GPX uploads (same date, distance within 50m, and name)
+      const duplicate = player.activities.some(
+        (a) =>
+          a.gpsSource === 'gpx' &&
+          a.date === item.date &&
+          Math.abs(Number(a.distance || 0) - Number(item.distance || 0)) <= 50 &&
+          String(a.name || '') === String(item.name || '')
+      );
+      if (duplicate) continue;
+      player.activities.push(item);
+      addedCount += 1;
+    }
+
+    if (addedCount > 0) {
+      this.save();
+    }
+    return { player, addedCount };
+  }
+
   getPlayerApiKey(player) {
     if (!player?.encryptedApiKey) return null;
     return decryptSecret(player.encryptedApiKey, this.encKey);
@@ -327,7 +397,7 @@ export class ArenaStore {
     const player = room.players.find((p) => p.id === playerId);
     if (!player) return null;
 
-    player.activities = activities;
+    player.activities = this.mergeActivitiesPreservingGps(player.activities, activities);
     player.wellness = wellness;
     if (Array.isArray(events)) player.events = events;
     player.omittedStravaCount = omittedStravaCount || 0;

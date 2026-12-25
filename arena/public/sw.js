@@ -1,4 +1,4 @@
-const CACHE_NAME = 'intervals-arena-shell-v1';
+const CACHE_NAME = 'intervals-arena-shell-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -7,6 +7,7 @@ const SHELL_ASSETS = [
   '/js/format.js',
   '/js/raceCanvas.js',
   '/js/statsView.js',
+  '/js/gpsMapView.js',
   '/js/shareCard.js',
   '/manifest.webmanifest',
   '/icons/icon.svg',
