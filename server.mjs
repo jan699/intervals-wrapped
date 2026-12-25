@@ -53,10 +53,17 @@ async function handleApiProxy(req, res, url) {
 }
 
 async function handleStatic(req, res, url) {
-  const cleanPath = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+  let cleanPath;
+  try {
+    cleanPath = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+  } catch {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
   const resolved = path.resolve(__dirname, `.${cleanPath}`);
 
-  if (!resolved.startsWith(__dirname)) {
+  if (resolved !== __dirname && !resolved.startsWith(__dirname + path.sep)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;

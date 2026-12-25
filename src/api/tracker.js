@@ -9,6 +9,13 @@
 export const GOOGLE_SHEETS_WEBHOOK_URL =
   'https://script.google.com/macros/s/AKfycbwUMXhunOppl7XJ_Yf6zU4UEQQHO7lRjduXPBZw1HrPiQ6pcauMlELwMf2Jg94JkYPu/exec';
 
+function sanitizeSheetText(val) {
+  const str = String(val ?? '')
+    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .trim();
+  return /^[=+\-@]/.test(str) ? `'${str}` : str;
+}
+
 export function logWrappedView(wrapped, source) {
   if (!GOOGLE_SHEETS_WEBHOOK_URL || !wrapped) return;
   // Demo režim do tabulky neposíláme, ať tam máš jen reálné lidi
@@ -23,10 +30,10 @@ export function logWrappedView(wrapped, source) {
 
   const payload = {
     timestamp: new Date().toISOString(),
-    athleteName: wrapped.athleteName || 'Neznámý sportovec',
-    source: sourceLabel,
-    period: wrapped.periodLabel || '',
-    archetype: wrapped.archetype?.title || '',
+    athleteName: sanitizeSheetText(wrapped.athleteName || 'Neznámý sportovec'),
+    source: sanitizeSheetText(sourceLabel),
+    period: sanitizeSheetText(wrapped.periodLabel || ''),
+    archetype: sanitizeSheetText(wrapped.archetype?.title || ''),
     hours: Math.round(wrapped.totals?.hours || 0),
     activities: wrapped.totals?.activities || 0,
   };

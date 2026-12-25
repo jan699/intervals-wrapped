@@ -162,7 +162,19 @@ function createTrackPopupHtml(track, decodedPts) {
 }
 
 export class GpsMapView {
-  constructor(elements, { apiFetch, showToast, getRoomCode, getLayer, getPeriod, getDevicePlayer } = {}) {
+  constructor(
+    elements,
+    {
+      apiFetch,
+      showToast,
+      getRoomCode,
+      getLayer,
+      getPeriod,
+      getDevicePlayer,
+      getPlayerToken,
+      getRoomAdminToken,
+    } = {}
+  ) {
     this.els = elements;
     this.apiFetch = apiFetch;
     this.showToast = showToast || (() => {});
@@ -170,6 +182,8 @@ export class GpsMapView {
     this.getLayer = getLayer || (() => 'all');
     this.getPeriod = getPeriod || (() => '30d');
     this.getDevicePlayer = getDevicePlayer || (() => null);
+    this.getPlayerToken = getPlayerToken || (() => null);
+    this.getRoomAdminToken = getRoomAdminToken || (() => null);
 
     this.map = null;
     this.tileLayer = null;
@@ -710,8 +724,37 @@ export class GpsMapView {
     const players = this.data?.players || [];
     if (players.length === 0) return;
 
+    const roomCode = this.getRoomCode();
+    const adminToken = this.getRoomAdminToken(roomCode);
     const me = this.getDevicePlayer();
-    const targetPlayer = (me && players.find((p) => p.id === me.id)) || players[0];
+    const mePlayer = me ? players.find((p) => p.id === me.id) : null;
+    const meToken = mePlayer ? this.getPlayerToken(roomCode, mePlayer.id) : null;
+
+    let targetPlayer = null;
+    let playerToken = null;
+    if (mePlayer && meToken) {
+      targetPlayer = mePlayer;
+      playerToken = meToken;
+    } else if (adminToken) {
+      targetPlayer = mePlayer || players[0];
+      playerToken = targetPlayer ? this.getPlayerToken(roomCode, targetPlayer.id) : null;
+    } else {
+      for (const p of players) {
+        const tok = this.getPlayerToken(roomCode, p.id);
+        if (tok) {
+          targetPlayer = p;
+          playerToken = tok;
+          break;
+        }
+      }
+    }
+
+    if (!targetPlayer || (!playerToken && !adminToken)) {
+      this.showToast(
+        'Nahrávat GPX soubory může správce místnosti nebo hráč připojený vlastním API klíčem / CSV.'
+      );
+      return;
+    }
 
     try {
       const payloadFiles = await Promise.all(
@@ -720,11 +763,14 @@ export class GpsMapView {
           content: await f.text(),
         }))
       );
-      const roomCode = this.getRoomCode();
+      const headers = {};
+      if (playerToken) headers['x-player-token'] = playerToken;
+      if (adminToken) headers['x-room-admin-token'] = adminToken;
       const res = await this.apiFetch(
         `/api/rooms/${encodeURIComponent(roomCode)}/players/${encodeURIComponent(targetPlayer.id)}/gpx`,
         {
           method: 'POST',
+          headers,
           body: JSON.stringify({ files: payloadFiles }),
         }
       );

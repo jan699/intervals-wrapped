@@ -21,6 +21,12 @@ import {
   syncAthleteFromIntervals,
   syncRoomGpsRoundRobin,
 } from './intervals.js';
+import {
+  SECURITY_HEADERS,
+  createRateLimiter,
+  getClientIp,
+  isValidTileCoord,
+} from './security.js';
 import { ArenaStore } from './store.js';
 
 const MAPY_ALLOWED_MAPSETS = new Set(['basic', 'outdoor', 'winter', 'aerial']);
@@ -41,11 +47,13 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-function sendJson(res, status, data) {
+function sendJson(res, status, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(body);
 }
@@ -79,11 +87,18 @@ function readJsonBody(req, maxBytes = 10 * 1024 * 1024) {
 }
 
 function serveStaticFile(reqPath, res) {
-  const cleanPath = reqPath === '/' ? '/index.html' : reqPath;
-  const resolved = path.resolve(PUBLIC_DIR, `.${cleanPath}`);
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(reqPath === '/' ? '/index.html' : reqPath);
+  } catch {
+    res.writeHead(400, SECURITY_HEADERS);
+    res.end('Bad Request');
+    return;
+  }
 
-  if (!resolved.startsWith(PUBLIC_DIR)) {
-    res.writeHead(403);
+  const resolved = path.resolve(PUBLIC_DIR, `.${decodedPath}`);
+  if (resolved !== PUBLIC_DIR && !resolved.startsWith(PUBLIC_DIR + path.sep)) {
+    res.writeHead(403, SECURITY_HEADERS);
     res.end('Forbidden');
     return;
   }
@@ -94,6 +109,7 @@ function serveStaticFile(reqPath, res) {
     const base = path.basename(fileToServe).toLowerCase();
     const noCache = ext === '.html' || ext === '.webmanifest' || base === 'sw.js';
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': noCache ? 'no-cache' : 'public, max-age=300',
     });
@@ -109,11 +125,38 @@ export function createArenaServer({
   postMessageFn = postActivityMessageInIntervals,
   fetchMapFn = fetchActivityMapFromIntervals,
   remotePersistence = undefined,
+  rateLimitEnabled = true,
+  rateLimits = {},
 } = {}) {
   const resolvedDataDir = dataDir || process.env.DATA_DIR || path.resolve(__dirname, '..', 'data');
   const remote =
     remotePersistence !== undefined ? remotePersistence : createFirebasePersistenceFromEnv();
   const store = new ArenaStore(resolvedDataDir, { remotePersistence: remote });
+
+  const limiters = {
+    adminVerify: createRateLimiter(rateLimits.adminVerify || { windowMs: 5 * 60_000, max: 10 }),
+    createRoom: createRateLimiter(rateLimits.createRoom || { windowMs: 15 * 60_000, max: 10 }),
+    heavySync: createRateLimiter(rateLimits.heavySync || { windowMs: 5 * 60_000, max: 40 }),
+    mapTiles: createRateLimiter(rateLimits.mapTiles || { windowMs: 60_000, max: 300 }),
+    generalApi: createRateLimiter(rateLimits.generalApi || { windowMs: 60_000, max: 180 }),
+  };
+
+  function enforceRateLimit(bucketName, req, res) {
+    if (!rateLimitEnabled) return false;
+    const limiter = limiters[bucketName];
+    if (!limiter) return false;
+    const result = limiter.check(getClientIp(req));
+    if (!result.allowed) {
+      sendJson(
+        res,
+        429,
+        { error: 'Příliš mnoho požadavků. Zkus to prosím za chvíli.' },
+        { 'Retry-After': String(result.retryAfterSec) }
+      );
+      return true;
+    }
+    return false;
+  }
 
   // Kick off background hydration immediately on server boot
   store.init().catch((err) => {
@@ -129,9 +172,13 @@ export function createArenaServer({
       // Proxy Mapy.com raster tiles without exposing MAPY_API_KEY to the browser
       const mapyTileMatch = /^\/api\/maptiles\/mapy\/([a-z]+)\/(\d+)\/(\d+)\/(\d+)$/.exec(pathname);
       if (method === 'GET' && mapyTileMatch) {
+        if (enforceRateLimit('mapTiles', req, res)) return;
         const [, mapset, z, x, y] = mapyTileMatch;
         if (!MAPY_ALLOWED_MAPSETS.has(mapset)) {
           return sendJson(res, 400, { error: 'Nepodporovaná mapová vrstva Mapy.com.' });
+        }
+        if (!isValidTileCoord(Number(z), Number(x), Number(y))) {
+          return sendJson(res, 400, { error: 'Neplatné souřadnice mapové dlaždice.' });
         }
         const apiKey = String(process.env.MAPY_API_KEY || '').trim();
         if (!apiKey) {
@@ -148,12 +195,13 @@ export function createArenaServer({
             signal: controller.signal,
           });
           if (!tileRes.ok) {
-            res.writeHead(tileRes.status === 404 ? 404 : 502);
+            res.writeHead(tileRes.status === 404 ? 404 : 502, SECURITY_HEADERS);
             res.end();
             return;
           }
           const buf = Buffer.from(await tileRes.arrayBuffer());
           res.writeHead(200, {
+            ...SECURITY_HEADERS,
             'Content-Type': tileRes.headers.get('content-type') || 'image/png',
             'Cache-Control': 'public, max-age=86400',
           });
@@ -165,6 +213,7 @@ export function createArenaServer({
       }
 
       if (pathname.startsWith('/api/')) {
+        if (enforceRateLimit('generalApi', req, res)) return;
         await store.init();
       }
 
@@ -182,6 +231,7 @@ export function createArenaServer({
 
       // List followed / coached athletes from Intervals.icu using 1 API key
       if (method === 'POST' && pathname === '/api/intervals/followed') {
+        if (enforceRateLimit('heavySync', req, res)) return;
         const body = await readJsonBody(req);
         const apiKey = String(body.apiKey || process.env.INTERVALS_TEAM_API_KEY || '').trim();
         if (!apiKey) {
@@ -193,18 +243,27 @@ export function createArenaServer({
         return sendJson(res, 200, { athletes });
       }
 
-      // List rooms (demo + created rooms)
+      // List rooms (only demo room by default, plus private rooms explicitly requested via ?codes=...)
       if (method === 'GET' && pathname === '/api/rooms') {
-        return sendJson(res, 200, { rooms: store.listRooms() });
+        const rawCodes = url.searchParams.get('codes') || '';
+        const allowedCodes = rawCodes
+          ? rawCodes
+              .split(',')
+              .map((c) => c.trim())
+              .filter(Boolean)
+              .slice(0, 30)
+          : null;
+        return sendJson(res, 200, { rooms: store.listRooms({ allowedCodes }) });
       }
 
       // Create a new room (optionally importing checked followed athletes via 1 team API key)
       if (method === 'POST' && pathname === '/api/rooms') {
+        if (enforceRateLimit('createRoom', req, res)) return;
         const body = await readJsonBody(req);
         const teamApiKey = String(body.teamApiKey || process.env.INTERVALS_TEAM_API_KEY || '').trim();
         const selectedAthletes = Array.isArray(body.selectedAthletes) ? body.selectedAthletes : [];
 
-        const room = store.createRoom({
+        const { room, roomAdminToken } = store.createRoom({
           name: body.name,
           code: body.code,
           teamApiKey: teamApiKey || null,
@@ -250,10 +309,10 @@ export function createArenaServer({
             createdAt: room.createdAt,
             isDemo: false,
             hasTeamApiKey: Boolean(room.encryptedTeamApiKey || process.env.INTERVALS_TEAM_API_KEY),
-            hasAdminToken: Boolean(room.roomAdminToken),
+            hasAdminToken: store.hasRoomAdminToken(room),
             playerCount: room.players.length,
           },
-          roomAdminToken: room.roomAdminToken,
+          roomAdminToken,
           importedCount,
           importErrors,
         });
@@ -275,6 +334,7 @@ export function createArenaServer({
 
         // POST /api/rooms/:code/admin/verify (verify admin via roomAdminToken or team API key)
         if (method === 'POST' && subRoute === 'admin/verify') {
+          if (enforceRateLimit('adminVerify', req, res)) return;
           const room = store.getRoom(roomCode);
           if (!room) {
             return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
@@ -291,6 +351,7 @@ export function createArenaServer({
 
         // POST /api/rooms/:code/admin/followed (admin lists followed athletes with inRoom status)
         if (method === 'POST' && subRoute === 'admin/followed') {
+          if (enforceRateLimit('heavySync', req, res)) return;
           const room = store.getRoom(roomCode);
           if (!room) {
             return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
@@ -326,6 +387,7 @@ export function createArenaServer({
 
         // POST /api/rooms/:code/admin/players (admin adds followed athletes to existing room)
         if (method === 'POST' && subRoute === 'admin/players') {
+          if (enforceRateLimit('heavySync', req, res)) return;
           const room = store.getRoom(roomCode);
           if (!room) {
             return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
@@ -397,6 +459,7 @@ export function createArenaServer({
 
         // POST /api/rooms/:code/join (Intervals.icu API or CSV)
         if (method === 'POST' && subRoute === 'join') {
+          if (enforceRateLimit('heavySync', req, res)) return;
           const room = store.getRoom(roomCode);
           if (!room) {
             return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
@@ -467,6 +530,7 @@ export function createArenaServer({
 
         // POST /api/rooms/:code/sync (refresh all API & followed players in room)
         if (method === 'POST' && subRoute === 'sync') {
+          if (enforceRateLimit('heavySync', req, res)) return;
           const room = store.getRoom(roomCode);
           if (!room) {
             return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
@@ -559,7 +623,7 @@ export function createArenaServer({
           if (!player) {
             return sendJson(res, 404, { error: 'Hráč nebyl v místnosti nalezen.' });
           }
-          const isPersonalApi = player.source === 'api' && Boolean(player.playerToken && player.playerToken === token);
+          const isPersonalApi = player.source === 'api' && store.isPlayerTokenValid(player, token);
           if (!player.isDemo && !isPersonalApi) {
             return sendJson(res, 403, {
               error:
@@ -691,6 +755,7 @@ export function createArenaServer({
 
         // POST /api/rooms/:code/map/sync (fetch missing GPS tracks round-robin across all players for period/layer)
         if (method === 'POST' && subRoute === 'map/sync') {
+          if (enforceRateLimit('heavySync', req, res)) return;
           const room = store.getRoom(roomCode);
           if (!room) {
             return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
@@ -758,6 +823,21 @@ export function createArenaServer({
             });
           }
 
+          const targetPlayer = (room.players || []).find((p) => p.id === playerId);
+          if (!targetPlayer) {
+            return sendJson(res, 404, { error: 'Hráč nebyl nalezen.' });
+          }
+          const token = String(req.headers['x-player-token'] || '');
+          const roomAdminToken = String(req.headers['x-room-admin-token'] || '');
+          if (
+            !store.isPlayerTokenValid(targetPlayer, token) &&
+            !store.isRoomAdmin(room, roomAdminToken)
+          ) {
+            return sendJson(res, 403, {
+              error: 'Nahrávat GPX trasy může pouze správce místnosti nebo hráč ke svému připojenému účtu.',
+            });
+          }
+
           const body = await readJsonBody(req);
           const files = Array.isArray(body.files) ? body.files : [];
           if (files.length === 0) {
@@ -801,8 +881,13 @@ export function createArenaServer({
         const playerMatch = /^players\/([^/]+)$/.exec(subRoute);
         if (method === 'PATCH' && playerMatch) {
           const playerId = decodeURIComponent(playerMatch[1]);
+          const token = String(req.headers['x-player-token'] || '');
+          const roomAdminToken = String(req.headers['x-room-admin-token'] || '');
           const body = await readJsonBody(req);
-          const updated = store.setPlayerHidden(roomCode, playerId, Boolean(body.hidden));
+          const updated = store.setPlayerHidden(roomCode, playerId, Boolean(body.hidden), {
+            playerToken: token,
+            roomAdminToken,
+          });
           await store.flush();
           return sendJson(res, 200, {
             ok: true,
@@ -813,7 +898,7 @@ export function createArenaServer({
         // DELETE /api/rooms/:code/players/:playerId
         if (method === 'DELETE' && playerMatch) {
           const playerId = decodeURIComponent(playerMatch[1]);
-          const token = req.headers['x-player-token'] || url.searchParams.get('token') || '';
+          const token = req.headers['x-player-token'] || '';
           const roomAdminToken = req.headers['x-room-admin-token'] || '';
           store.removePlayer(roomCode, playerId, String(token), String(roomAdminToken));
           await store.flush();
@@ -825,15 +910,18 @@ export function createArenaServer({
         return sendJson(res, 404, { error: 'API endpoint nebyl nalezen.' });
       }
 
-      serveStaticFile(pathname, res);
+      const rawPath = String(req.url || '/').split('?')[0];
+      serveStaticFile(rawPath, res);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Neočekávaná chyba serveru.';
       const status =
-        /nenalezen|neplatn|zadej|existuje|oprávnění|příliš velký|chybí|nelze|pouze.*správce|neodpovídá|nebyla založena|nemá správce/i.test(
-          msg
-        )
-          ? 400
-          : 500;
+        Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode < 600
+          ? err.statusCode
+          : /nenalezen|neplatn|zadej|existuje|oprávnění|příliš velký|chybí|nelze|pouze.*správce|neodpovídá|nebyla založena|nemá správce|maximální/i.test(
+                msg
+              )
+            ? 400
+            : 500;
       sendJson(res, status, { error: msg });
     }
   });

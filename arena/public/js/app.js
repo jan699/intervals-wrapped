@@ -130,6 +130,72 @@ function removeRoomAdminToken(roomCode) {
   }
 }
 
+function getKnownRoomCodes() {
+  const codes = new Set();
+  const addCode = (raw) => {
+    const clean = String(raw || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 18);
+    if (clean && clean !== 'DEMO-POLO') codes.add(clean);
+  };
+  try {
+    const arr = JSON.parse(localStorage.getItem('arena_known_rooms') || '[]');
+    if (Array.isArray(arr)) arr.forEach(addCode);
+  } catch {
+    // ignore
+  }
+  try {
+    addCode(localStorage.getItem('arena_last_room'));
+  } catch {
+    // ignore
+  }
+  try {
+    const adminMap = JSON.parse(localStorage.getItem('arena_room_admin_tokens') || '{}');
+    Object.keys(adminMap || {}).forEach(addCode);
+  } catch {
+    // ignore
+  }
+  try {
+    const playerMap = JSON.parse(localStorage.getItem('arena_player_tokens') || '{}');
+    Object.keys(playerMap || {}).forEach((k) => addCode(String(k).split(':')[0]));
+  } catch {
+    // ignore
+  }
+  addCode(state.roomCode);
+  return [...codes].slice(0, 30);
+}
+
+function rememberKnownRoom(code) {
+  const clean = String(code || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .slice(0, 18);
+  if (!clean || clean === 'DEMO-POLO') return;
+  try {
+    const existing = JSON.parse(localStorage.getItem('arena_known_rooms') || '[]');
+    const next = [clean, ...(Array.isArray(existing) ? existing : []).filter((c) => c !== clean)].slice(0, 30);
+    localStorage.setItem('arena_known_rooms', JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
+function forgetKnownRoom(code) {
+  const clean = String(code || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .slice(0, 18);
+  if (!clean) return;
+  try {
+    const existing = JSON.parse(localStorage.getItem('arena_known_rooms') || '[]');
+    const next = (Array.isArray(existing) ? existing : []).filter((c) => c !== clean);
+    localStorage.setItem('arena_known_rooms', JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
 async function apiFetch(url, options = {}) {
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
@@ -329,6 +395,8 @@ const gpsMapView = new GpsMapView(els, {
   getLayer: () => state.layer,
   getPeriod: () => state.period,
   getDevicePlayer: () => getResolvedDevicePlayer(),
+  getPlayerToken: (roomCode, playerId) => getSavedPlayerToken(roomCode, playerId),
+  getRoomAdminToken: (roomCode) => getRoomAdminToken(roomCode),
 });
 
 let toastTimer = null;
@@ -357,6 +425,7 @@ function setActiveAccent(layer) {
 
 function updateUrlRoom(code) {
   localStorage.setItem('arena_last_room', code);
+  rememberKnownRoom(code);
   const url = new URL(window.location.href);
   url.searchParams.set('room', code);
   window.history.replaceState({}, '', url.toString());
@@ -398,6 +467,9 @@ async function loadRaceSnapshot({ keepFrame = false } = {}) {
     maybeAutoSyncRoom();
   } catch (err) {
     if (state.roomCode !== 'DEMO-POLO') {
+      if (/nebyla nalezena/i.test(err.message || '')) {
+        forgetKnownRoom(state.roomCode);
+      }
       showToast(`${err.message} Přepínám na DEMO-POLO.`);
       state.roomCode = 'DEMO-POLO';
       return loadRaceSnapshot();
@@ -456,23 +528,23 @@ function renderHiddenPlayers() {
       ${hiddenList
         .map((p) => {
           const savedToken = getSavedPlayerToken(state.roomCode, p.id);
-          const canDelete = !p.isDemo && (Boolean(savedToken) || Boolean(roomAdminToken));
+          const canManage = !p.isDemo && (Boolean(savedToken) || Boolean(roomAdminToken));
           return `
             <div class="hidden-player-chip">
               <span class="hidden-player-dot" style="background: ${escapeHtml(p.color || '#0EA5E9')}"></span>
               <span class="hidden-player-name">${escapeHtml(p.name)}</span>
-              <button
-                type="button"
-                class="hidden-chip-btn unhide-player-btn"
-                data-player-id="${escapeHtml(p.id)}"
-                data-player-name="${escapeHtml(p.name)}"
-                title="Znovu zobrazit hráče v závodě"
-              >
-                Zobrazit
-              </button>
               ${
-                canDelete
+                canManage
                   ? `<button
+                       type="button"
+                       class="hidden-chip-btn unhide-player-btn"
+                       data-player-id="${escapeHtml(p.id)}"
+                       data-player-name="${escapeHtml(p.name)}"
+                       title="Znovu zobrazit hráče v závodě"
+                     >
+                       Zobrazit
+                     </button>
+                     <button
                        type="button"
                        class="hidden-chip-btn is-danger delete-hidden-player-btn"
                        data-player-id="${escapeHtml(p.id)}"
@@ -495,8 +567,14 @@ function renderHiddenPlayers() {
       const pname = btn.dataset.playerName || 'Hráč';
       btn.disabled = true;
       try {
+        const headers = {};
+        const savedToken = getSavedPlayerToken(state.roomCode, pid);
+        const adminTok = getRoomAdminToken(state.roomCode);
+        if (savedToken) headers['x-player-token'] = savedToken;
+        if (adminTok) headers['x-room-admin-token'] = adminTok;
         await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/players/${encodeURIComponent(pid)}`, {
           method: 'PATCH',
+          headers,
           body: JSON.stringify({ hidden: false }),
         });
         showToast(`${pname} je opět zobrazen(a) v závodě.`);
@@ -1611,9 +1689,11 @@ function openPlayerDrawer(playerId) {
       ${savedToken ? 'Tvůj připojený účet' : `Pořadí #${player.rank} · Série ${player.streak} dnů`}
     </span>
     <div class="drawer-footer-actions">
-      <button type="button" class="btn btn-ghost btn-sm" id="hidePlayerBtn" title="Dočasně skrýt ze závodu (lze zobrazit zpět)">
-        Skrýt hráče
-      </button>
+      ${
+        canDelete
+          ? '<button type="button" class="btn btn-ghost btn-sm" id="hidePlayerBtn" title="Dočasně skrýt ze závodu (lze zobrazit zpět)">Skrýt hráče</button>'
+          : ''
+      }
       ${
         canDelete
           ? '<button type="button" class="btn btn-danger btn-sm" id="leaveRaceBtn" title="Trvale smazat z této stránky (v Intervals.icu se nic nezmění)">Smazat z místnosti</button>'
@@ -1627,10 +1707,14 @@ function openPlayerDrawer(playerId) {
     hideBtn.addEventListener('click', async () => {
       hideBtn.disabled = true;
       try {
+        const headers = {};
+        if (savedToken) headers['x-player-token'] = savedToken;
+        if (roomAdminToken) headers['x-room-admin-token'] = roomAdminToken;
         await apiFetch(
           `/api/rooms/${encodeURIComponent(state.roomCode)}/players/${encodeURIComponent(player.id)}`,
           {
             method: 'PATCH',
+            headers,
             body: JSON.stringify({ hidden: true }),
           }
         );
@@ -1724,13 +1808,16 @@ async function openRoomModal() {
   els.roomError.hidden = true;
   els.roomModalBackdrop.hidden = false;
   try {
-    const data = await apiFetch('/api/rooms');
+    const known = getKnownRoomCodes();
+    const roomsUrl =
+      known.length > 0 ? `/api/rooms?codes=${encodeURIComponent(known.join(','))}` : '/api/rooms';
+    const data = await apiFetch(roomsUrl);
     els.roomList.innerHTML = data.rooms
       .map((r) => {
         const hiddenInfo = r.hiddenCount > 0 ? ` · ${r.hiddenCount} skrytých` : '';
         const adminToken = getRoomAdminToken(r.code);
         const isAdmin = !r.isDemo && Boolean(adminToken);
-        const canDelete = !r.isDemo && (isAdmin || !r.hasAdminToken);
+        const canDelete = !r.isDemo && isAdmin;
         const canUnlockAdmin = !r.isDemo && !isAdmin && r.hasTeamApiKey;
         const adminBadge = isAdmin ? '<span class="admin-inline-badge">👑 Správce</span>' : '';
 
@@ -1824,6 +1911,7 @@ async function openRoomModal() {
             headers,
           });
           removeRoomAdminToken(code);
+          forgetKnownRoom(code);
           showToast(`Místnost „${name}“ byla smazána.`);
           if (state.roomCode === code) {
             state.roomCode = 'DEMO-POLO';
@@ -2006,8 +2094,14 @@ function renderAdminPlayersList() {
       const nextHidden = btn.dataset.nextHidden === 'true';
       btn.disabled = true;
       try {
+        const headers = {};
+        const adminToken = getRoomAdminToken(state.roomCode);
+        const savedToken = getSavedPlayerToken(state.roomCode, pid);
+        if (adminToken) headers['x-room-admin-token'] = adminToken;
+        if (savedToken) headers['x-player-token'] = savedToken;
         await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/players/${encodeURIComponent(pid)}`, {
           method: 'PATCH',
+          headers,
           body: JSON.stringify({ hidden: nextHidden }),
         });
         await loadRaceSnapshot({ keepFrame: true });
@@ -2543,6 +2637,7 @@ els.createRoomForm.addEventListener('submit', async (e) => {
       }),
     });
     state.roomCode = res.room.code;
+    rememberKnownRoom(res.room.code);
     if (res.roomAdminToken) {
       saveRoomAdminToken(res.room.code, res.roomAdminToken);
     }
@@ -2741,6 +2836,7 @@ if (els.adminDeleteRoomBtn) {
         headers: adminToken ? { 'x-room-admin-token': adminToken } : {},
       });
       removeRoomAdminToken(snap.room.code);
+      forgetKnownRoom(snap.room.code);
       closeAdminModal();
       showToast(`Místnost „${snap.room.name}“ byla smazána.`);
       state.roomCode = 'DEMO-POLO';
