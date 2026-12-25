@@ -95,8 +95,29 @@ export class StatsView {
     this.heatmapTarget = 'team';
     this.duelPlayerA = null;
     this.duelPlayerB = null;
+    this.expandedCards = new Set();
 
     this.bindControls();
+  }
+
+  attachMobileExpandToggle(wrap, cardKey, listSelector, hiddenCount, nounPlural = 'hráče') {
+    const btn = wrap.querySelector(`[data-expand-card="${cardKey}"]`);
+    const listEl = wrap.querySelector(listSelector);
+    if (!btn || !listEl) return;
+
+    btn.addEventListener('click', () => {
+      const nextExpanded = !this.expandedCards.has(cardKey);
+      if (nextExpanded) {
+        this.expandedCards.add(cardKey);
+      } else {
+        this.expandedCards.delete(cardKey);
+      }
+      listEl.classList.toggle('is-mobile-collapsed', !nextExpanded);
+      btn.setAttribute('aria-expanded', String(nextExpanded));
+      btn.textContent = nextExpanded
+        ? 'Zobrazit méně ▴'
+        : `Zobrazit další ${nounPlural} (+${hiddenCount}) ▾`;
+    });
   }
 
   bindControls() {
@@ -314,13 +335,19 @@ export class StatsView {
             })
             .join('');
 
+    const MOBILE_LIMIT = 2;
+    const pieHasExtra = slices.length > MOBILE_LIMIT;
+    const pieExpanded = this.expandedCards.has('pie');
+    const pieHiddenCount = slices.length - MOBILE_LIMIT;
+
     const legendHtml = slices
-      .map((sl) => {
+      .map((sl, idx) => {
         const pct = Math.round(sl.share * 1000) / 10;
+        const extraCls = idx >= MOBILE_LIMIT ? ' mobile-extra-item' : '';
         return `
           <button
             type="button"
-            class="pie-legend-row"
+            class="pie-legend-row${extraCls}"
             data-player-id="${escapeHtml(sl.playerId)}"
           >
             <span class="pie-legend-dot" style="background: ${escapeHtml(sl.color)}"></span>
@@ -331,6 +358,12 @@ export class StatsView {
         `;
       })
       .join('');
+
+    const pieExpandBtnHtml = pieHasExtra
+      ? `<button type="button" class="btn btn-ghost btn-sm stats-mobile-expand-btn" data-expand-card="pie" aria-expanded="${String(
+          pieExpanded
+        )}">${pieExpanded ? 'Zobrazit méně ▴' : `Zobrazit další hráče (+${pieHiddenCount}) ▾`}</button>`
+      : '';
 
     wrap.innerHTML = `
       <div class="pie-layout">
@@ -346,9 +379,14 @@ export class StatsView {
             }</span>
           </div>
         </div>
-        <div class="pie-legend">${legendHtml}</div>
+        <div class="pie-legend${pieHasExtra && !pieExpanded ? ' is-mobile-collapsed' : ''}">${legendHtml}</div>
       </div>
+      ${pieExpandBtnHtml}
     `;
+
+    if (pieHasExtra) {
+      this.attachMobileExpandToggle(wrap, 'pie', '.pie-legend', pieHiddenCount, 'hráče');
+    }
 
     const centerEl = wrap.querySelector('#pieCenterReadout');
     const sliceEls = wrap.querySelectorAll('.pie-slice');
@@ -720,8 +758,13 @@ export class StatsView {
 
     const maxShared = Math.max(1, filteredPairs[0].sharedCount);
 
-    const pairsHtml = filteredPairs
-      .slice(0, 12)
+    const MOBILE_LIMIT = 2;
+    const displayedPairs = filteredPairs.slice(0, 12);
+    const pairsHasExtra = displayedPairs.length > MOBILE_LIMIT;
+    const pairsExpanded = this.expandedCards.has('buddiesPairs');
+    const pairsHiddenCount = displayedPairs.length - MOBILE_LIMIT;
+
+    const pairsHtml = displayedPairs
       .map((pair, idx) => {
         // If filtering by specific player, always display that player first
         const swap =
@@ -730,6 +773,7 @@ export class StatsView {
         const second = swap ? pair.playerA : pair.playerB;
         const barPct = Math.max(12, Math.round((pair.sharedCount / maxShared) * 100));
         const isMyPair = deviceMe && (first.id === deviceMe.id || second.id === deviceMe.id);
+        const extraCls = idx >= MOBILE_LIMIT ? ' mobile-extra-item' : '';
 
         const sportBadges = Object.entries(pair.sportBreakdown || {})
           .sort((a, b) => b[1] - a[1])
@@ -760,7 +804,7 @@ export class StatsView {
           .join('');
 
         return `
-          <article class="buddy-card ${isMyPair ? 'is-me-pair' : ''}">
+          <article class="buddy-card ${isMyPair ? 'is-me-pair' : ''}${extraCls}">
             <div class="buddy-card-top">
               <div class="buddy-pair-identity">
                 <span class="buddy-rank">#${idx + 1}</span>
@@ -795,21 +839,32 @@ export class StatsView {
       })
       .join('');
 
+    const pairsExpandBtnHtml = pairsHasExtra
+      ? `<button type="button" class="btn btn-ghost btn-sm stats-mobile-expand-btn" data-expand-card="buddiesPairs" aria-expanded="${String(
+          pairsExpanded
+        )}">${pairsExpanded ? 'Zobrazit méně ▴' : `Zobrazit další dvojice (+${pairsHiddenCount}) ▾`}</button>`
+      : '';
+
+    const summaryHasExtra = perPlayer.length > MOBILE_LIMIT;
+    const summaryExpanded = this.expandedCards.has('buddiesSummary');
+    const summaryHiddenCount = perPlayer.length - MOBILE_LIMIT;
+
     const topBuddySummaryHtml =
       this.buddyFilterPlayerId === 'all' && perPlayer.length > 0
         ? `
           <div class="buddy-summary-block">
             <h3 class="buddy-summary-title">Nejčastější parťák každého hráče</h3>
-            <div class="buddy-summary-grid">
+            <div class="buddy-summary-grid${summaryHasExtra && !summaryExpanded ? ' is-mobile-collapsed' : ''}">
               ${perPlayer
-                .map((row) => {
+                .map((row, idx) => {
                   const b = row.bestBuddy;
                   const sp = SPORT_SHORT[b.topSport] || SPORT_SHORT.other;
                   const isMe = deviceMe && row.playerId === deviceMe.id;
+                  const extraCls = idx >= MOBILE_LIMIT ? ' mobile-extra-item' : '';
                   return `
                     <button
                       type="button"
-                      class="buddy-mini-card ${isMe ? 'is-me-pair' : ''}"
+                      class="buddy-mini-card ${isMe ? 'is-me-pair' : ''}${extraCls}"
                       data-focus-player="${escapeHtml(row.playerId)}"
                     >
                       <div class="buddy-mini-left">
@@ -827,15 +882,30 @@ export class StatsView {
                 })
                 .join('')}
             </div>
+            ${
+              summaryHasExtra
+                ? `<button type="button" class="btn btn-ghost btn-sm stats-mobile-expand-btn" data-expand-card="buddiesSummary" aria-expanded="${String(
+                    summaryExpanded
+                  )}">${summaryExpanded ? 'Zobrazit méně ▴' : `Zobrazit další hráče (+${summaryHiddenCount}) ▾`}</button>`
+                : ''
+            }
           </div>
         `
         : '';
 
     wrap.innerHTML = `
       ${timestampHintHtml}
-      <div class="buddy-pairs-grid">${pairsHtml}</div>
+      <div class="buddy-pairs-grid${pairsHasExtra && !pairsExpanded ? ' is-mobile-collapsed' : ''}">${pairsHtml}</div>
+      ${pairsExpandBtnHtml}
       ${topBuddySummaryHtml}
     `;
+
+    if (pairsHasExtra) {
+      this.attachMobileExpandToggle(wrap, 'buddiesPairs', '.buddy-pairs-grid', pairsHiddenCount, 'dvojice');
+    }
+    if (this.buddyFilterPlayerId === 'all' && summaryHasExtra) {
+      this.attachMobileExpandToggle(wrap, 'buddiesSummary', '.buddy-summary-grid', summaryHiddenCount, 'hráče');
+    }
 
     wrap.querySelectorAll('[data-focus-player]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1073,8 +1143,13 @@ export class StatsView {
       return ((clamped + 40) / 70) * 100;
     };
 
+    const MOBILE_LIMIT = 2;
+    const formHasExtra = rows.length > MOBILE_LIMIT;
+    const formExpanded = this.expandedCards.has('form');
+    const formHiddenCount = rows.length - MOBILE_LIMIT;
+
     const rowsHtml = rows
-      .map((r) => {
+      .map((r, idx) => {
         const isMe = deviceMe && deviceMe.id === r.playerId;
         const pct = tsbToPct(r.tsb);
         const tsbText = r.zone === 'nodata' ? '–' : `${r.tsb > 0 ? '+' : ''}${r.tsb}`;
@@ -1084,9 +1159,10 @@ export class StatsView {
                 r.ctlDelta7d >= 0 ? '+' : ''
               }${r.ctlDelta7d} / 7d</span>`
             : '';
+        const extraCls = idx >= MOBILE_LIMIT ? ' mobile-extra-item' : '';
 
         return `
-          <div class="form-row ${isMe ? 'is-me-pair' : ''}" data-open-player="${escapeHtml(r.playerId)}">
+          <div class="form-row ${isMe ? 'is-me-pair' : ''}${extraCls}" data-open-player="${escapeHtml(r.playerId)}">
             <div class="form-player">
               <span class="cap-chip" style="background:${escapeHtml(r.color)}">${escapeHtml(r.capNumber)}</span>
               <div class="form-player-info">
@@ -1134,6 +1210,12 @@ export class StatsView {
       })
       .join('');
 
+    const formExpandBtnHtml = formHasExtra
+      ? `<button type="button" class="btn btn-ghost btn-sm stats-mobile-expand-btn" data-expand-card="form" aria-expanded="${String(
+          formExpanded
+        )}">${formExpanded ? 'Zobrazit méně ▴' : `Zobrazit další hráče (+${formHiddenCount}) ▾`}</button>`
+      : '';
+
     wrap.innerHTML = `
       <div class="form-summary-strip">
         <span class="form-zone-pill tone-fresh">Svěží: ${summary.fresh}</span>
@@ -1141,8 +1223,13 @@ export class StatsView {
         <span class="form-zone-pill tone-optimal">Optimální trénink: ${summary.optimal}</span>
         <span class="form-zone-pill tone-fatigue">Vysoká únava: ${summary.fatigue}</span>
       </div>
-      <div class="form-list">${rowsHtml}</div>
+      <div class="form-list${formHasExtra && !formExpanded ? ' is-mobile-collapsed' : ''}">${rowsHtml}</div>
+      ${formExpandBtnHtml}
     `;
+
+    if (formHasExtra) {
+      this.attachMobileExpandToggle(wrap, 'form', '.form-list', formHiddenCount, 'hráče');
+    }
 
     wrap.querySelectorAll('[data-open-player]').forEach((rowEl) => {
       rowEl.addEventListener('click', () => this.onSelectPlayer(rowEl.dataset.openPlayer));
