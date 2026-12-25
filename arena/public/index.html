@@ -6,6 +6,10 @@
     <meta name="theme-color" content="#f4f5f7" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Intervals Arena" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <title>Intervals Arena – Online závod kanoepolistů &amp; multisport</title>
     <meta
       name="description"
@@ -154,6 +158,43 @@
                 <span class="menu-item-text">
                   <strong>Připojit vlastní API / CSV</strong>
                   <small>Pro osobní účet nebo data ze Stravy</small>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                class="menu-item-btn"
+                id="openShareCardMenuBtn"
+                role="menuitem"
+              >
+                <span class="menu-item-icon" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                    <rect x="3.5" y="4" width="13" height="12" rx="2" stroke="currentColor" stroke-width="1.7" />
+                    <path d="M6.5 13l2.6-3 2.2 2.3 1.7-1.9L15 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                    <circle cx="8" cy="7.5" r="1" fill="currentColor" />
+                  </svg>
+                </span>
+                <span class="menu-item-text">
+                  <strong>Karta výsledků (PNG)</strong>
+                  <small>Obrázek pořadí do týmového chatu</small>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                class="menu-item-btn"
+                id="installPwaBtn"
+                role="menuitem"
+                hidden
+              >
+                <span class="menu-item-icon" aria-hidden="true">
+                  <svg class="ui-icon" viewBox="0 0 20 20" fill="none">
+                    <path d="M10 3.5v8.5m0 0l-3.2-3.2M10 12l3.2-3.2M4 14.5v1a1.5 1.5 0 001.5 1.5h9a1.5 1.5 0 001.5-1.5v-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </span>
+                <span class="menu-item-text">
+                  <strong>Přidat na plochu</strong>
+                  <small>Nainstalovat Intervals Arenu jako aplikaci</small>
                 </span>
               </button>
             </div>
@@ -530,6 +571,13 @@
                 <option value="nordic">Běžkování</option>
               </select>
             </label>
+            <button type="button" class="btn btn-ghost btn-sm stats-share-btn" id="openShareCardBtn">
+              <svg class="ui-icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <rect x="3.5" y="4" width="13" height="12" rx="2" stroke="currentColor" stroke-width="1.7" />
+                <path d="M6.5 13l2.6-3 2.2 2.3 1.7-1.9L15 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span>Karta PNG</span>
+            </button>
           </div>
 
           <div class="segmented" role="group" aria-label="Časové období statistik" id="statsPeriodGroup">
@@ -576,6 +624,62 @@
             </div>
             <div id="statsCurvesContainer"></div>
           </div>
+        </section>
+
+        <!-- Consistency Heatmap Calendar + Subtle Planned Workouts -->
+        <section class="panel-card stats-card" aria-label="Heatmapa konzistence">
+          <div class="panel-header stats-card-header">
+            <div>
+              <h2>Heatmapa konzistence &amp; plán</h2>
+              <p class="panel-sub">
+                Sytost barvy odpovídá dennímu TSS · jemný přerušovaný rámeček ukazuje naplánované tréninky (včetně příštích 2 týdnů)
+              </p>
+            </div>
+            <label class="select-wrap" for="statsHeatmapPlayerSelect">
+              <span class="sr-only">Hráč pro heatmapu</span>
+              <select id="statsHeatmapPlayerSelect" class="metric-select stats-compact-select">
+                <option value="team">Celý tým (součet)</option>
+              </select>
+            </label>
+          </div>
+          <div id="statsHeatmapContainer"></div>
+        </section>
+
+        <!-- Form vs Fatigue (CTL / ATL / TSB) -->
+        <section class="panel-card stats-card" aria-label="Forma vs. únava týmu">
+          <div class="panel-header stats-card-header">
+            <div>
+              <h2>Forma vs. únava (CTL / ATL / TSB)</h2>
+              <p class="panel-sub">
+                Přehled aktuální kondice, únavy a závodní svěžesti týmu z Intervals.icu wellness dat
+              </p>
+            </div>
+          </div>
+          <div id="statsFormContainer"></div>
+        </section>
+
+        <!-- Duel 1v1 -->
+        <section class="panel-card stats-card" aria-label="Duel 1 na 1">
+          <div class="panel-header stats-card-header">
+            <div>
+              <h2>Duel 1 na 1</h2>
+              <p class="panel-sub">Porovnání dvou hráčů bok po boku – objem, křivka TSS, sporty i společné tréninky</p>
+            </div>
+            <div class="duel-controls">
+              <label class="select-wrap" for="statsDuelPlayerA">
+                <span class="sr-only">Hráč A</span>
+                <select id="statsDuelPlayerA" class="metric-select stats-compact-select"></select>
+              </label>
+              <button type="button" class="btn btn-ghost btn-sm duel-swap-btn" id="statsDuelSwapBtn" title="Prohodit hráče">
+                ⇄
+              </button>
+              <label class="select-wrap" for="statsDuelPlayerB">
+                <span class="sr-only">Hráč B</span>
+                <select id="statsDuelPlayerB" class="metric-select stats-compact-select"></select>
+              </label>
+            </div>
+          </div>
+          <div id="statsDuelContainer"></div>
         </section>
 
         <!-- Training Buddies / Who Trains Together -->
@@ -1035,6 +1139,35 @@
           <p class="field-hint invite-csv-note">
             <strong>Tip pro data ze Stravy:</strong> Aktivity nahrané do Intervals.icu ze Stravy API z licenčních důvodů nevrací – takový hráč může v okně <em>+ Připojit se přes API</em> přepnout na záložku <strong>CSV export</strong>.
           </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Share Result Card (PNG) Modal -->
+    <div class="modal-backdrop" id="shareCardModalBackdrop" hidden>
+      <div class="modal modal-wide share-card-modal" role="dialog" aria-modal="true" aria-labelledby="shareCardModalTitle">
+        <div class="modal-header">
+          <div>
+            <h2 id="shareCardModalTitle">Karta výsledků do týmového chatu</h2>
+            <p class="panel-sub">Hotový PNG obrázek (1080×1350) připravený pro WhatsApp, Messenger nebo Instagram.</p>
+          </div>
+          <button type="button" class="icon-btn" id="closeShareCardModalBtn" aria-label="Zavřít">✕</button>
+        </div>
+
+        <div class="share-card-controls">
+          <div class="segmented segmented-sm" role="group" aria-label="Styl karty" id="shareCardModeGroup">
+            <button type="button" class="seg-btn is-active" data-card-mode="standings">Pořadí závodu</button>
+            <button type="button" class="seg-btn" data-card-mode="summary">Týmový přehled</button>
+          </div>
+          <div class="share-card-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="shareCardDownloadBtn">Stáhnout PNG</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="shareCardCopyBtn">Kopírovat obrázek</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="shareCardNativeShareBtn" hidden>Sdílet</button>
+          </div>
+        </div>
+
+        <div class="share-card-preview-wrap">
+          <img id="shareCardPreviewImg" class="share-card-preview-img" alt="Náhled karty výsledků" />
         </div>
       </div>
     </div>

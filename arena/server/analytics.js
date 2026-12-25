@@ -783,8 +783,8 @@ export function buildRaceSnapshot(room, options = {}) {
   // Aggregated 'Rozhodování' canoe polo tactical A/B situations
   const decisions = buildDecisionsBoard(room, players, oldest, newest);
 
-  // Aggregated statistics: TSS curves over time & training buddy affinity
-  const stats = buildTrainingStats(players, dates, oldest, newest, layer);
+  // Aggregated statistics: TSS curves, form vs fatigue, consistency heatmap & training buddies
+  const stats = buildTrainingStats(players, dates, oldest, newest, layer, period);
 
   const syncablePlayers = players.filter((p) => !p.isDemo && (p.source === 'api' || p.source === 'followed'));
   let latestSyncedAt = null;
@@ -1401,13 +1401,247 @@ export function computeTrainingBuddies(players, oldest, newest, layer = 'all') {
   };
 }
 
+function classifyFormZone(ctl, atl, tsb) {
+  if ((ctl || 0) <= 0 && (atl || 0) <= 0) {
+    return { zone: 'nodata', label: 'Bez wellness dat', tone: 'muted' };
+  }
+  if (tsb > 20) {
+    return { zone: 'transition', label: 'Odpočinek / Přechod', tone: 'transition' };
+  }
+  if (tsb >= 5) {
+    return { zone: 'fresh', label: 'Svěží · Závodní forma', tone: 'fresh' };
+  }
+  if (tsb >= -10) {
+    return { zone: 'neutral', label: 'Vyváženo', tone: 'neutral' };
+  }
+  if (tsb >= -25) {
+    return { zone: 'optimal', label: 'Optimální trénink', tone: 'optimal' };
+  }
+  return { zone: 'fatigue', label: 'Vysoká únava', tone: 'fatigue' };
+}
+
+/**
+ * Computes Fitness (CTL), Fatigue (ATL), Form (TSB = CTL - ATL), and 7-day CTL trend per player.
+ */
+export function computeFormStatus(players, newest) {
+  const refDate = parseIsoDate(newest) || new Date();
+  const prev7 = new Date(refDate);
+  prev7.setDate(prev7.getDate() - 7);
+  const prev7Str = formatIsoDate(prev7);
+
+  const rows = players.map((player) => {
+    const rawWellness = Array.isArray(player.wellness) ? player.wellness : [];
+    const sorted = rawWellness
+      .filter((w) => w && (w.id || w.date))
+      .map((w) => ({
+        date: String(w.id || w.date).slice(0, 10),
+        ctl: Number(w.ctl || 0) || 0,
+        atl: Number(w.atl || 0) || 0,
+      }))
+      .filter((w) => w.date <= newest)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const latest = sorted.length > 0 ? sorted[sorted.length - 1] : null;
+    let ctl7dAgo = null;
+    for (const entry of sorted) {
+      if (entry.date <= prev7Str) {
+        ctl7dAgo = entry.ctl;
+      }
+    }
+
+    const ctl = latest ? Math.round(latest.ctl * 10) / 10 : 0;
+    const atl = latest ? Math.round(latest.atl * 10) / 10 : 0;
+    const tsb = Math.round((ctl - atl) * 10) / 10;
+    const ctlDelta7d =
+      latest && ctl7dAgo !== null ? Math.round((ctl - ctl7dAgo) * 10) / 10 : null;
+    const formMeta = classifyFormZone(ctl, atl, tsb);
+
+    return {
+      playerId: player.id,
+      name: player.name,
+      capNumber: player.capNumber || '1',
+      color: player.color || '#0EA5E9',
+      date: latest?.date || null,
+      ctl,
+      atl,
+      tsb,
+      ctlDelta7d,
+      zone: formMeta.zone,
+      zoneLabel: formMeta.label,
+      zoneTone: formMeta.tone,
+    };
+  });
+
+  rows.sort((a, b) => b.ctl - a.ctl || b.tsb - a.tsb || a.name.localeCompare(b.name, 'cs'));
+
+  const summary = {
+    fresh: rows.filter((r) => r.zone === 'fresh' || r.zone === 'transition').length,
+    neutral: rows.filter((r) => r.zone === 'neutral').length,
+    optimal: rows.filter((r) => r.zone === 'optimal').length,
+    fatigue: rows.filter((r) => r.zone === 'fatigue').length,
+  };
+
+  return { rows, summary };
+}
+
+/**
+ * Builds a Monday–Sunday calendar consistency heatmap covering recent weeks + 2 upcoming weeks,
+ * combining completed workouts (TSS intensity) with subtle planned workouts from Intervals.icu.
+ */
+export function computeConsistencyHeatmap(players, newest, layer = 'all', period = '30d') {
+  const todayDate = parseIsoDate(newest) || new Date();
+  const todayIso = formatIsoDate(todayDate);
+
+  // Align current week's Monday (Mon=0 .. Sun=6)
+  const dow = (todayDate.getDay() + 6) % 7;
+  const currentWeekMon = new Date(todayDate);
+  currentWeekMon.setDate(currentWeekMon.getDate() - dow);
+
+  const pastWeeks = period === '90d' || period === 'season' ? 14 : 11;
+  const futureWeeks = 2; // current week remainder + 2 full upcoming weeks
+
+  const startDateObj = new Date(currentWeekMon);
+  startDateObj.setDate(startDateObj.getDate() - pastWeeks * 7);
+
+  const endDateObj = new Date(currentWeekMon);
+  endDateObj.setDate(endDateObj.getDate() + (futureWeeks + 1) * 7 - 1);
+
+  const startDate = formatIsoDate(startDateObj);
+  const endDate = formatIsoDate(endDateObj);
+  const dates = buildDateAxis(startDate, endDate);
+
+  const teamMap = new Map();
+  const byPlayer = {};
+
+  const ensureCell = (map, day) => {
+    let cell = map.get(day);
+    if (!cell) {
+      cell = {
+        tss: 0,
+        hours: 0,
+        count: 0,
+        workouts: [],
+        plannedCount: 0,
+        plannedTss: 0,
+        plannedNames: [],
+        plannedKeys: new Set(),
+        hasRace: false,
+      };
+      map.set(day, cell);
+    }
+    return cell;
+  };
+
+  for (const player of players) {
+    const pMap = new Map();
+    const rawActivities = Array.isArray(player.activities) ? player.activities : [];
+    const rawEvents = Array.isArray(player.events) ? player.events : [];
+
+    for (const act of rawActivities) {
+      if (!act || isDecisionItem(act)) continue;
+      const day = String(act.date || act.start_date_local || '').slice(0, 10);
+      if (!day || day < startDate || day > endDate) continue;
+      const actLayer = classifySportLayer(act.type, act.name, act.description);
+      if (layer !== 'all' && actLayer !== layer) continue;
+
+      const load = extractActivityLoad(act);
+      const hours = extractActivityHours(act);
+      const spLabel = SPORT_LAYERS[actLayer]?.shortLabel || 'Trénink';
+      const wLabel = `${spLabel}${load > 0 ? ` · ${Math.round(load)} TSS` : ''}`;
+
+      const pc = ensureCell(pMap, day);
+      pc.tss += load;
+      pc.hours += hours;
+      pc.count += 1;
+      if (pc.workouts.length < 3) pc.workouts.push(wLabel);
+
+      const tc = ensureCell(teamMap, day);
+      tc.tss += load;
+      tc.hours += hours;
+      tc.count += 1;
+    }
+
+    for (const ev of rawEvents) {
+      if (!ev || isDecisionItem(ev)) continue;
+      const day = String(ev.date || ev.start_date_local || '').slice(0, 10);
+      if (!day || day < startDate || day > endDate) continue;
+      const evLayer = classifySportLayer(ev.type, ev.name, ev.description);
+      if (layer !== 'all' && evLayer !== layer) continue;
+
+      const estTss = Number(ev.icu_training_load || ev.load || 0) || 0;
+      const cleanName = String(ev.name || SPORT_LAYERS[evLayer]?.shortLabel || 'Plánovaný trénink')
+        .replace(/^plán:\s*/i, '')
+        .trim();
+      const isRace = /^RACE_/i.test(String(ev.category || ''));
+      const normKey = `${evLayer}:${normalizeText(cleanName).slice(0, 40)}`;
+
+      const pc = ensureCell(pMap, day);
+      pc.plannedCount += 1;
+      pc.plannedTss += estTss;
+      if (isRace) pc.hasRace = true;
+      if (!pc.plannedKeys.has(normKey) && pc.plannedNames.length < 3) {
+        pc.plannedKeys.add(normKey);
+        pc.plannedNames.push(cleanName);
+      }
+
+      const tc = ensureCell(teamMap, day);
+      if (!tc.plannedKeys.has(normKey)) {
+        tc.plannedKeys.add(normKey);
+        tc.plannedCount += 1;
+        tc.plannedTss += estTss;
+        if (tc.plannedNames.length < 3) tc.plannedNames.push(cleanName);
+      }
+      if (isRace) tc.hasRace = true;
+    }
+
+    const compactPlayerDays = {};
+    for (const [day, c] of pMap.entries()) {
+      compactPlayerDays[day] = {
+        tss: Math.round(c.tss),
+        hours: Math.round(c.hours * 10) / 10,
+        count: c.count,
+        workouts: c.workouts,
+        plannedCount: c.plannedCount,
+        plannedTss: Math.round(c.plannedTss),
+        plannedNames: c.plannedNames,
+        hasRace: c.hasRace,
+      };
+    }
+    byPlayer[player.id] = compactPlayerDays;
+  }
+
+  const teamDays = {};
+  for (const [day, c] of teamMap.entries()) {
+    teamDays[day] = {
+      tss: Math.round(c.tss),
+      hours: Math.round(c.hours * 10) / 10,
+      count: c.count,
+      plannedCount: c.plannedCount,
+      plannedTss: Math.round(c.plannedTss),
+      plannedNames: c.plannedNames,
+      hasRace: c.hasRace,
+    };
+  }
+
+  return {
+    startDate,
+    endDate,
+    today: todayIso,
+    dates,
+    teamDays,
+    byPlayer,
+  };
+}
+
 /**
  * Builds team statistics for the 'Statistiky' tab:
  * - Per-player volume breakdown (for pie/donut chart)
  * - Daily, cumulative, and 7-day rolling TSS curves over time
+ * - Fitness vs. fatigue status (CTL / ATL / TSB)
+ * - Consistency heatmap calendar with subtle planned workouts
  * - Training buddies affinity matrix
  */
-export function buildTrainingStats(players, dates, oldest, newest, layer = 'all') {
+export function buildTrainingStats(players, dates, oldest, newest, layer = 'all', period = '30d') {
   const series = players
     .map((player) => {
       const rawActivities = Array.isArray(player.activities) ? player.activities : [];
@@ -1470,13 +1704,18 @@ export function buildTrainingStats(players, dates, oldest, newest, layer = 'all'
     .sort((a, b) => b.totalTss - a.totalTss || b.totalHours - a.totalHours || a.name.localeCompare(b.name, 'cs'));
 
   const trainingBuddies = computeTrainingBuddies(players, oldest, newest, layer);
+  const formStatus = computeFormStatus(players, newest);
+  const heatmap = computeConsistencyHeatmap(players, newest, layer, period);
 
   return {
     tssCurves: {
       dates,
       series,
     },
+    formStatus,
+    heatmap,
     trainingBuddies,
   };
 }
+
 

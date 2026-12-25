@@ -92,6 +92,9 @@ export class StatsView {
     this.hoveredPieId = null;
     this.hoveredCurvePlayerId = null;
     this.buddyFilterPlayerId = 'all';
+    this.heatmapTarget = 'team';
+    this.duelPlayerA = null;
+    this.duelPlayerB = null;
 
     this.bindControls();
   }
@@ -121,42 +124,112 @@ export class StatsView {
         this.renderTrainingBuddies();
       });
     }
+
+    if (this.els.statsHeatmapPlayerSelect) {
+      this.els.statsHeatmapPlayerSelect.addEventListener('change', () => {
+        this.heatmapTarget = this.els.statsHeatmapPlayerSelect.value || 'team';
+        this.renderHeatmap();
+      });
+    }
+
+    if (this.els.statsDuelPlayerA) {
+      this.els.statsDuelPlayerA.addEventListener('change', () => {
+        this.duelPlayerA = this.els.statsDuelPlayerA.value;
+        this.renderDuel();
+      });
+    }
+
+    if (this.els.statsDuelPlayerB) {
+      this.els.statsDuelPlayerB.addEventListener('change', () => {
+        this.duelPlayerB = this.els.statsDuelPlayerB.value;
+        this.renderDuel();
+      });
+    }
+
+    if (this.els.statsDuelSwapBtn) {
+      this.els.statsDuelSwapBtn.addEventListener('click', () => {
+        const tmp = this.duelPlayerA;
+        this.duelPlayerA = this.duelPlayerB;
+        this.duelPlayerB = tmp;
+        this.syncDuelSelectors();
+        this.renderDuel();
+      });
+    }
   }
 
   update(snapshot) {
     this.snapshot = snapshot;
     if (!snapshot) return;
 
-    // Clean stale hidden IDs if players changed
-    const currentIds = new Set((snapshot.stats?.tssCurves?.series || []).map((s) => s.playerId));
+    const series = snapshot.stats?.tssCurves?.series || [];
+    const currentIds = new Set(series.map((s) => s.playerId));
     for (const id of [...this.hiddenSeriesIds]) {
       if (!currentIds.has(id)) this.hiddenSeriesIds.delete(id);
     }
     if (this.buddyFilterPlayerId !== 'all' && !currentIds.has(this.buddyFilterPlayerId)) {
       this.buddyFilterPlayerId = 'all';
     }
+    if (this.heatmapTarget !== 'team' && !currentIds.has(this.heatmapTarget)) {
+      this.heatmapTarget = 'team';
+    }
 
-    this.syncBuddyFilterOptions();
+    // Default Duel 1v1 players smartly (device player vs leader/rival, or #1 vs #2)
+    if (!this.duelPlayerA || !currentIds.has(this.duelPlayerA)) {
+      const me = this.getDevicePlayer();
+      this.duelPlayerA = me && currentIds.has(me.id) ? me.id : series[0]?.playerId || null;
+    }
+    if (!this.duelPlayerB || !currentIds.has(this.duelPlayerB) || this.duelPlayerB === this.duelPlayerA) {
+      const rival = series.find((s) => s.playerId !== this.duelPlayerA);
+      this.duelPlayerB = rival?.playerId || series[0]?.playerId || null;
+    }
+
+    this.syncPlayerSelectors();
     this.renderPieChart();
     this.renderTssCurves();
+    this.renderHeatmap();
+    this.renderFormStatus();
+    this.renderDuel();
     this.renderTrainingBuddies();
   }
 
-  syncBuddyFilterOptions() {
-    const sel = this.els.statsBuddyPlayerFilter;
-    if (!sel || !this.snapshot) return;
+  syncPlayerSelectors() {
+    if (!this.snapshot) return;
     const series = this.snapshot.stats?.tssCurves?.series || [];
-    const options = [
-      '<option value="all">Všichni hráči</option>',
-      ...series.map(
-        (s) =>
-          `<option value="${escapeHtml(s.playerId)}" ${
-            s.playerId === this.buddyFilterPlayerId ? 'selected' : ''
-          }>${escapeHtml(s.name)}</option>`
-      ),
-    ];
-    sel.innerHTML = options.join('');
-    sel.value = this.buddyFilterPlayerId;
+
+    if (this.els.statsBuddyPlayerFilter) {
+      this.els.statsBuddyPlayerFilter.innerHTML = [
+        '<option value="all">Všichni hráči</option>',
+        ...series.map((s) => `<option value="${escapeHtml(s.playerId)}">${escapeHtml(s.name)}</option>`),
+      ].join('');
+      this.els.statsBuddyPlayerFilter.value = this.buddyFilterPlayerId;
+    }
+
+    if (this.els.statsHeatmapPlayerSelect) {
+      this.els.statsHeatmapPlayerSelect.innerHTML = [
+        '<option value="team">Celý tým (součet)</option>',
+        ...series.map((s) => `<option value="${escapeHtml(s.playerId)}">${escapeHtml(s.name)}</option>`),
+      ].join('');
+      this.els.statsHeatmapPlayerSelect.value = this.heatmapTarget;
+    }
+
+    this.syncDuelSelectors();
+  }
+
+  syncDuelSelectors() {
+    if (!this.snapshot) return;
+    const series = this.snapshot.stats?.tssCurves?.series || [];
+    const optionsHtml = series
+      .map((s) => `<option value="${escapeHtml(s.playerId)}">${escapeHtml(s.name)}</option>`)
+      .join('');
+
+    if (this.els.statsDuelPlayerA) {
+      this.els.statsDuelPlayerA.innerHTML = optionsHtml;
+      if (this.duelPlayerA) this.els.statsDuelPlayerA.value = this.duelPlayerA;
+    }
+    if (this.els.statsDuelPlayerB) {
+      this.els.statsDuelPlayerB.innerHTML = optionsHtml;
+      if (this.duelPlayerB) this.els.statsDuelPlayerB.value = this.duelPlayerB;
+    }
   }
 
   /* ==================== 1. PIE / DONUT CHART ==================== */
@@ -775,5 +848,470 @@ export class StatsView {
         this.renderTrainingBuddies();
       });
     });
+  }
+
+  /* ==================== 4. CONSISTENCY HEATMAP (+ SUBTLE PLANNED) ==================== */
+
+  renderHeatmap() {
+    const wrap = this.els.statsHeatmapContainer;
+    if (!wrap || !this.snapshot) return;
+
+    const hm = this.snapshot.stats?.heatmap;
+    if (!hm || !Array.isArray(hm.dates) || hm.dates.length === 0) {
+      wrap.innerHTML = `<div class="stats-empty">Zatím nejsou k dispozici žádná kalendářní data.</div>`;
+      return;
+    }
+
+    const dayDataMap =
+      this.heatmapTarget === 'team' ? hm.teamDays || {} : hm.byPlayer?.[this.heatmapTarget] || {};
+    const today = hm.today || '';
+    const dates = hm.dates;
+    const weekCount = Math.ceil(dates.length / 7);
+
+    // Determine dynamic intensity scale (90th percentile / max completed TSS)
+    const activeTssVals = Object.entries(dayDataMap)
+      .filter(([d, c]) => d <= today && (c.tss || 0) > 0)
+      .map(([, c]) => c.tss)
+      .sort((a, b) => a - b);
+    const maxScale =
+      activeTssVals.length > 0
+        ? Math.max(40, activeTssVals[Math.min(activeTssVals.length - 1, Math.floor(activeTssVals.length * 0.9))])
+        : 100;
+
+    const getLevel = (tss) => {
+      if (!tss || tss <= 0) return 0;
+      const ratio = tss / maxScale;
+      if (ratio < 0.28) return 1;
+      if (ratio < 0.58) return 2;
+      if (ratio < 0.88) return 3;
+      return 4;
+    };
+
+    const MONTHS_CS = ['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zář', 'říj', 'lis', 'pro'];
+    const DAYS_CS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
+
+    let activeDaysCount = 0;
+    let totalCompletedTss = 0;
+    let upcomingPlannedCount = 0;
+
+    for (const d of dates) {
+      const c = dayDataMap[d];
+      if (!c) continue;
+      if (d <= today && c.count > 0) {
+        activeDaysCount += 1;
+        totalCompletedTss += c.tss || 0;
+      }
+      if (d >= today && c.plannedCount > 0) {
+        upcomingPlannedCount += c.plannedCount;
+      }
+    }
+
+    // Build week columns (7 rows each: Mon..Sun)
+    const weeksHtml = [];
+    const monthLabelsHtml = [];
+    let lastMonth = -1;
+
+    for (let w = 0; w < weekCount; w += 1) {
+      const weekDates = dates.slice(w * 7, w * 7 + 7);
+      const firstDate = weekDates[0];
+      const monthIdx = Number(firstDate.slice(5, 7)) - 1;
+      const isFutureWeek = firstDate > today;
+      const containsToday = weekDates.includes(today);
+
+      if (monthIdx !== lastMonth) {
+        monthLabelsHtml.push(`<span class="hm-month-label" style="grid-column:${w + 1}">${MONTHS_CS[monthIdx] || ''}</span>`);
+        lastMonth = monthIdx;
+      }
+
+      const cellsHtml = weekDates
+        .map((day, rowIdx) => {
+          const c = dayDataMap[day] || null;
+          const isFuture = day > today;
+          const isToday = day === today;
+          const hasCompleted = Boolean(c && (c.count > 0 || c.tss > 0));
+          const hasPlanned = Boolean(c && c.plannedCount > 0);
+          const lvl = hasCompleted ? getLevel(c.tss) : 0;
+
+          const classes = ['hm-cell', `hm-lvl-${lvl}`];
+          if (isToday) classes.push('is-today');
+          if (isFuture) classes.push('is-future');
+          if (hasPlanned && !hasCompleted) classes.push('is-planned-only');
+          if (hasPlanned && hasCompleted) classes.push('has-planned-dot');
+          if (c?.hasRace) classes.push('has-planned-race');
+
+          const dayName = DAYS_CS[rowIdx];
+          return `
+            <button
+              type="button"
+              class="${classes.join(' ')}"
+              data-hm-date="${day}"
+              data-hm-day="${dayName}"
+              aria-label="${dayName} ${escapeHtml(formatFullDate(day))}"
+            ></button>
+          `;
+        })
+        .join('');
+
+      weeksHtml.push(`
+        <div class="hm-week ${isFutureWeek ? 'is-future-week' : ''} ${containsToday ? 'is-current-week' : ''}">
+          ${cellsHtml}
+        </div>
+      `);
+    }
+
+    wrap.innerHTML = `
+      <div class="hm-stats-strip">
+        <span class="hm-kpi"><strong>${activeDaysCount}</strong> aktivních dnů</span>
+        <span class="hm-kpi"><strong>${Math.round(totalCompletedTss)} TSS</strong> celkem v kalendáři</span>
+        <span class="hm-kpi is-muted"><strong>${upcomingPlannedCount}</strong> naplánovaných tréninků před námi</span>
+      </div>
+      <div class="hm-scroll">
+        <div class="hm-calendar">
+          <div class="hm-months-row" style="grid-template-columns: repeat(${weekCount}, 1fr)">
+            ${monthLabelsHtml.join('')}
+          </div>
+          <div class="hm-body">
+            <div class="hm-dow-col" aria-hidden="true">
+              <span>Po</span>
+              <span></span>
+              <span>St</span>
+              <span></span>
+              <span>Pá</span>
+              <span></span>
+              <span>Ne</span>
+            </div>
+            <div class="hm-weeks-grid" style="grid-template-columns: repeat(${weekCount}, minmax(15px, 1fr))">
+              ${weeksHtml.join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="hm-footer">
+        <div class="hm-detail-readout" id="hmDetailReadout">
+          Najeď nebo klikni na libovolný den pro detail odtrénovaných i naplánovaných aktivit.
+        </div>
+        <div class="hm-legend" aria-hidden="true">
+          <span>Méně</span>
+          <i class="hm-swatch hm-lvl-0"></i>
+          <i class="hm-swatch hm-lvl-1"></i>
+          <i class="hm-swatch hm-lvl-2"></i>
+          <i class="hm-swatch hm-lvl-3"></i>
+          <i class="hm-swatch hm-lvl-4"></i>
+          <span>Více</span>
+          <span class="hm-legend-sep">·</span>
+          <i class="hm-swatch is-planned-only"></i>
+          <span>Plán</span>
+        </div>
+      </div>
+    `;
+
+    const readoutEl = wrap.querySelector('#hmDetailReadout');
+    const cells = wrap.querySelectorAll('.hm-cell');
+
+    const showDayDetail = (cellEl) => {
+      if (!readoutEl || !cellEl) return;
+      const day = cellEl.dataset.hmDate;
+      const dayName = cellEl.dataset.hmDay || '';
+      const c = dayDataMap[day];
+      const isToday = day === today;
+      const isFuture = day > today;
+
+      cells.forEach((el) => el.classList.toggle('is-focused', el === cellEl));
+
+      const dateLabel = `<strong>${escapeHtml(dayName)} ${escapeHtml(formatFullDate(day))}${
+        isToday ? ' (dnes)' : ''
+      }</strong>`;
+
+      const parts = [];
+      if (c && (c.count > 0 || c.tss > 0)) {
+        const wList = c.workouts && c.workouts.length > 0 ? ` (${c.workouts.join(', ')})` : '';
+        parts.push(
+          `<span class="hm-readout-done">${c.tss} TSS · ${c.hours} h · ${c.count}× trénink${escapeHtml(wList)}</span>`
+        );
+      }
+      if (c && c.plannedCount > 0) {
+        const pList = c.plannedNames && c.plannedNames.length > 0 ? `: ${c.plannedNames.join(', ')}` : '';
+        const est = c.plannedTss > 0 ? ` (~${c.plannedTss} TSS)` : '';
+        parts.push(
+          `<span class="hm-readout-plan">Plán${escapeHtml(pList)}${escapeHtml(est)}</span>`
+        );
+      }
+      if (parts.length === 0) {
+        parts.push(
+          `<span class="hm-readout-empty">${isFuture ? 'Volný den (bez plánu)' : 'Odpočinkový den'}</span>`
+        );
+      }
+
+      readoutEl.innerHTML = `${dateLabel} · ${parts.join(' · ')}`;
+    };
+
+    cells.forEach((cellEl) => {
+      cellEl.addEventListener('mouseenter', () => showDayDetail(cellEl));
+      cellEl.addEventListener('click', () => showDayDetail(cellEl));
+    });
+  }
+
+  /* ==================== 5. FORMA VS. ÚNAVA (CTL / ATL / TSB) ==================== */
+
+  renderFormStatus() {
+    const wrap = this.els.statsFormContainer;
+    if (!wrap || !this.snapshot) return;
+
+    const formData = this.snapshot.stats?.formStatus;
+    const rows = formData?.rows || [];
+    const summary = formData?.summary || { fresh: 0, neutral: 0, optimal: 0, fatigue: 0 };
+    const deviceMe = this.getDevicePlayer();
+
+    if (rows.length === 0) {
+      wrap.innerHTML = `<div class="stats-empty">Zatím nejsou k dispozici žádná data o kondici a únavě.</div>`;
+      return;
+    }
+
+    const tsbToPct = (tsb) => {
+      // Scale TSB from -40 (0%) to +30 (100%)
+      const clamped = Math.max(-40, Math.min(30, Number(tsb) || 0));
+      return ((clamped + 40) / 70) * 100;
+    };
+
+    const rowsHtml = rows
+      .map((r) => {
+        const isMe = deviceMe && deviceMe.id === r.playerId;
+        const pct = tsbToPct(r.tsb);
+        const tsbText = r.zone === 'nodata' ? '–' : `${r.tsb > 0 ? '+' : ''}${r.tsb}`;
+        const deltaHtml =
+          r.ctlDelta7d !== null && r.zone !== 'nodata'
+            ? `<span class="form-delta ${r.ctlDelta7d >= 0 ? 'is-up' : 'is-down'}">${
+                r.ctlDelta7d >= 0 ? '+' : ''
+              }${r.ctlDelta7d} / 7d</span>`
+            : '';
+
+        return `
+          <div class="form-row ${isMe ? 'is-me-pair' : ''}" data-open-player="${escapeHtml(r.playerId)}">
+            <div class="form-player">
+              <span class="cap-chip" style="background:${escapeHtml(r.color)}">${escapeHtml(r.capNumber)}</span>
+              <div class="form-player-info">
+                <strong>${escapeHtml(r.name)} ${isMe ? '<span class="me-pill">Ty</span>' : ''}</strong>
+                <span class="form-zone-pill tone-${escapeHtml(r.zoneTone)}">${escapeHtml(r.zoneLabel)}</span>
+              </div>
+            </div>
+
+            <div class="form-metrics">
+              <div class="form-metric-cell">
+                <small>Kondice (CTL)</small>
+                <strong>${r.zone === 'nodata' ? '–' : r.ctl} ${deltaHtml}</strong>
+              </div>
+              <div class="form-metric-cell">
+                <small>Únava (ATL)</small>
+                <strong>${r.zone === 'nodata' ? '–' : r.atl}</strong>
+              </div>
+              <div class="form-metric-cell">
+                <small>Forma (TSB)</small>
+                <strong class="tsb-val tone-${escapeHtml(r.zoneTone)}">${tsbText}</strong>
+              </div>
+            </div>
+
+            <div class="form-gauge-wrap" title="Forma (TSB): ${tsbText}">
+              <div class="form-gauge-track">
+                <span class="fg-seg fg-fatigue" style="width:21.4%"></span>
+                <span class="fg-seg fg-optimal" style="width:21.4%"></span>
+                <span class="fg-seg fg-neutral" style="width:21.4%"></span>
+                <span class="fg-seg fg-fresh" style="width:21.4%"></span>
+                <span class="fg-seg fg-transition" style="width:14.4%"></span>
+                ${
+                  r.zone !== 'nodata'
+                    ? `<span class="form-gauge-pin" style="left:${pct.toFixed(1)}%"></span>`
+                    : ''
+                }
+              </div>
+              <div class="form-gauge-scale">
+                <span>-40 únava</span>
+                <span>0</span>
+                <span>+30 svěží</span>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    wrap.innerHTML = `
+      <div class="form-summary-strip">
+        <span class="form-zone-pill tone-fresh">Svěží: ${summary.fresh}</span>
+        <span class="form-zone-pill tone-neutral">Vyváženo: ${summary.neutral}</span>
+        <span class="form-zone-pill tone-optimal">Optimální trénink: ${summary.optimal}</span>
+        <span class="form-zone-pill tone-fatigue">Vysoká únava: ${summary.fatigue}</span>
+      </div>
+      <div class="form-list">${rowsHtml}</div>
+    `;
+
+    wrap.querySelectorAll('[data-open-player]').forEach((rowEl) => {
+      rowEl.addEventListener('click', () => this.onSelectPlayer(rowEl.dataset.openPlayer));
+    });
+  }
+
+  /* ==================== 6. DUEL 1v1 ==================== */
+
+  renderDuel() {
+    const wrap = this.els.statsDuelContainer;
+    if (!wrap || !this.snapshot) return;
+
+    const series = this.snapshot.stats?.tssCurves?.series || [];
+    const dates = this.snapshot.stats?.tssCurves?.dates || [];
+    const standings = this.snapshot.standings || [];
+
+    if (series.length < 2) {
+      wrap.innerHTML = `<div class="stats-empty">Pro Duel 1 na 1 jsou potřeba alespoň dva hráči v místnosti.</div>`;
+      return;
+    }
+
+    const sA = series.find((s) => s.playerId === this.duelPlayerA) || series[0];
+    const sB = series.find((s) => s.playerId === this.duelPlayerB) || series[1];
+    const stA = standings.find((p) => p.id === sA.playerId) || {};
+    const stB = standings.find((p) => p.id === sB.playerId) || {};
+
+    // Check shared workouts between A and B
+    const pair = (this.snapshot.stats?.trainingBuddies?.pairs || []).find(
+      (p) =>
+        (p.playerA.id === sA.playerId && p.playerB.id === sB.playerId) ||
+        (p.playerA.id === sB.playerId && p.playerB.id === sA.playerId)
+    );
+
+    const compareRows = [
+      { label: 'Zátěž (TSS)', a: sA.totalTss, b: sB.totalTss, fmt: (v) => `${Math.round(v)} TSS` },
+      { label: 'Čas tréninku', a: sA.totalHours, b: sB.totalHours, fmt: (v) => `${v} h` },
+      { label: 'Vzdálenost', a: sA.totalDistance, b: sB.totalDistance, fmt: (v) => `${v} km` },
+      { label: 'Počet tréninků', a: sA.totalSessions, b: sB.totalSessions, fmt: (v) => `${v}×` },
+      { label: 'Kondice (CTL)', a: stA.wellness?.ctl || 0, b: stB.wellness?.ctl || 0, fmt: (v) => `${v}` },
+      { label: 'Nejdelší série', a: stA.streak || 0, b: stB.streak || 0, fmt: (v) => `${v} d` },
+    ];
+
+    let winsA = 0;
+    let winsB = 0;
+    const barsHtml = compareRows
+      .map((row) => {
+        if (row.a > row.b) winsA += 1;
+        else if (row.b > row.a) winsB += 1;
+        const sum = Math.max(0.001, row.a + row.b);
+        const pctA = row.a === 0 && row.b === 0 ? 50 : Math.round((row.a / sum) * 100);
+        const pctB = 100 - pctA;
+        return `
+          <div class="duel-stat-row">
+            <strong class="duel-val-a ${row.a > row.b ? 'is-win' : ''}">${escapeHtml(row.fmt(row.a))}</strong>
+            <div class="duel-bar-center">
+              <span class="duel-stat-label">${escapeHtml(row.label)}</span>
+              <div class="duel-tug-track">
+                <div class="duel-tug-a" style="width:${pctA}%; background:${escapeHtml(sA.color)}"></div>
+                <div class="duel-tug-b" style="width:${pctB}%; background:${escapeHtml(sB.color)}"></div>
+              </div>
+            </div>
+            <strong class="duel-val-b ${row.b > row.a ? 'is-win' : ''}">${escapeHtml(row.fmt(row.b))}</strong>
+          </div>
+        `;
+      })
+      .join('');
+
+    // Dual-curve SVG comparing A vs B cumulative TSS
+    const valsA = sA.cumulativeTss || [];
+    const valsB = sB.cumulativeTss || [];
+    const rawMax = Math.max(10, ...valsA, ...valsB);
+    const yMax = niceMaxTick(rawMax);
+    const W = 520;
+    const H = 205;
+    const padL = 42;
+    const padR = 16;
+    const padT = 14;
+    const padB = 28;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const xFor = (idx) => (dates.length <= 1 ? padL + plotW / 2 : padL + (idx / (dates.length - 1)) * plotW);
+    const yFor = (val) => padT + plotH - (Math.max(0, val) / yMax) * plotH;
+
+    const ptsA = valsA.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ');
+    const ptsB = valsB.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ');
+
+    const gridLines = [0, 0.5, 1]
+      .map((frac) => {
+        const val = Math.round(yMax * frac);
+        const y = yFor(val);
+        return `
+          <line class="chart-grid-line" x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" />
+          <text class="chart-axis-text" x="${padL - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${val}</text>
+        `;
+      })
+      .join('');
+
+    const xLabelStart = dates[0] ? formatShortDate(dates[0]) : '';
+    const xLabelMid = dates[Math.floor(dates.length / 2)] ? formatShortDate(dates[Math.floor(dates.length / 2)]) : '';
+    const xLabelEnd = dates[dates.length - 1] ? formatShortDate(dates[dates.length - 1]) : '';
+
+    // Sport breakdown side-by-side
+    const sportKeys = ['water', 'cycling', 'strength', 'running', 'nordic'];
+    const sportRowsHtml = sportKeys
+      .map((key) => {
+        const sp = SPORT_SHORT[key];
+        const aVal = stA.layerStats?.[key]?.load || 0;
+        const bVal = stB.layerStats?.[key]?.load || 0;
+        if (aVal === 0 && bVal === 0) return '';
+        return `
+          <div class="duel-sport-pill">
+            <span class="duel-sport-val" style="color:${escapeHtml(sA.color)}">${aVal}</span>
+            <span class="duel-sport-name" style="border-color:${sp.color}">${escapeHtml(sp.label)}</span>
+            <span class="duel-sport-val" style="color:${escapeHtml(sB.color)}">${bVal}</span>
+          </div>
+        `;
+      })
+      .filter(Boolean)
+      .join('');
+
+    wrap.innerHTML = `
+      <div class="duel-banner">
+        <div class="duel-side">
+          <span class="cap-chip" style="background:${escapeHtml(sA.color)}">${escapeHtml(sA.capNumber)}</span>
+          <div>
+            <strong>${escapeHtml(sA.name)}</strong>
+            <small>${winsA} výher ze 6 metrik</small>
+          </div>
+        </div>
+        <div class="duel-vs-badge">
+          <strong>${winsA} : ${winsB}</strong>
+          <span>${
+            pair
+              ? `${pair.sharedCount}× spolu (${pair.sharedHours} h)`
+              : sA.playerId === sB.playerId
+              ? 'Stejný hráč'
+              : '0 společných'
+          }</span>
+        </div>
+        <div class="duel-side is-right">
+          <div>
+            <strong>${escapeHtml(sB.name)}</strong>
+            <small>${winsB} výher ze 6 metrik</small>
+          </div>
+          <span class="cap-chip" style="background:${escapeHtml(sB.color)}">${escapeHtml(sB.capNumber)}</span>
+        </div>
+      </div>
+
+      <div class="duel-grid">
+        <div class="duel-bars">${barsHtml}</div>
+        <div class="duel-chart-box">
+          <div class="duel-chart-head">
+            <span>Kumulativní TSS v období</span>
+            <div class="duel-chart-legend">
+              <span><i style="background:${escapeHtml(sA.color)}"></i>${escapeHtml(sA.name)}</span>
+              <span><i style="background:${escapeHtml(sB.color)}"></i>${escapeHtml(sB.name)}</span>
+            </div>
+          </div>
+          <svg class="curve-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Porovnání křivek TSS 1 na 1">
+            ${gridLines}
+            <text class="chart-axis-text" x="${padL}" y="${H - 8}" text-anchor="start">${escapeHtml(xLabelStart)}</text>
+            <text class="chart-axis-text" x="${(padL + plotW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${escapeHtml(xLabelMid)}</text>
+            <text class="chart-axis-text" x="${W - padR}" y="${H - 8}" text-anchor="end">${escapeHtml(xLabelEnd)}</text>
+            <polyline fill="none" stroke="${escapeHtml(sB.color)}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" points="${ptsB}" />
+            <polyline fill="none" stroke="${escapeHtml(sA.color)}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" points="${ptsA}" />
+          </svg>
+          ${sportRowsHtml ? `<div class="duel-sports-row">${sportRowsHtml}</div>` : ''}
+        </div>
+      </div>
+    `;
   }
 }

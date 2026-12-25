@@ -559,3 +559,102 @@ test('buildRaceSnapshot stats computes TSS curves over time and training buddies
   assert.equal(topPair.distanceMatches, 1);
   assert.equal(buddies.perPlayer.length, 2);
 });
+
+test('buildRaceSnapshot stats computes formStatus (CTL/ATL/TSB) and heatmap with subtle planned workouts', () => {
+  const room = {
+    code: 'FORM-1',
+    name: 'Form Squad',
+    createdAt: '2026-12-01T00:00:00Z',
+    players: [
+      {
+        id: 'f1',
+        name: 'Svěží Jirka',
+        capNumber: '3',
+        color: '#0EA5E9',
+        wellness: [
+          { id: '2026-12-08', ctl: 50, atl: 52 },
+          { id: '2026-12-15', ctl: 54, atl: 44 }, // TSB = +10 -> fresh, CTL +4 / 7d
+        ],
+        activities: [
+          {
+            id: 'fa1',
+            date: '2026-12-14',
+            type: 'CanoePolo',
+            name: 'Zápas',
+            moving_time: 3600,
+            icu_training_load: 75,
+          },
+        ],
+        events: [
+          {
+            id: 'fe1',
+            date: '2026-12-18', // upcoming planned workout
+            category: 'WORKOUT',
+            type: 'Kayaking',
+            name: 'Plán: Sprinty na vodě',
+            icu_training_load: 65,
+          },
+          {
+            id: 'fe2',
+            date: '2026-12-20', // upcoming planned race
+            category: 'RACE_A',
+            type: 'CanoePolo',
+            name: 'Zimní turnaj',
+            icu_training_load: 120,
+          },
+          {
+            id: 'fe3',
+            date: '2026-12-19', // Rozhodování must NOT appear in physical heatmap
+            category: 'WORKOUT',
+            type: 'Other',
+            name: 'Rozhodování | Obrana',
+            icu_training_load: 0,
+          },
+        ],
+      },
+      {
+        id: 'f2',
+        name: 'Unavený Pavel',
+        capNumber: '8',
+        color: '#EA580C',
+        wellness: [
+          { id: '2026-12-08', ctl: 60, atl: 62 },
+          { id: '2026-12-15', ctl: 62, atl: 92 }, // TSB = -30 -> fatigue
+        ],
+        activities: [],
+        events: [],
+      },
+    ],
+  };
+
+  const snap = buildRaceSnapshot(room, {
+    layer: 'all',
+    metric: 'load',
+    period: '30d',
+    referenceDate: '2026-12-15T12:00:00Z',
+  });
+
+  // Form status check
+  const form = snap.stats.formStatus;
+  assert.equal(form.summary.fresh, 1);
+  assert.equal(form.summary.fatigue, 1);
+  const jirka = form.rows.find((r) => r.playerId === 'f1');
+  const pavel = form.rows.find((r) => r.playerId === 'f2');
+  assert.equal(jirka.tsb, 10);
+  assert.equal(jirka.ctlDelta7d, 4);
+  assert.equal(jirka.zone, 'fresh');
+  assert.equal(pavel.tsb, -30);
+  assert.equal(pavel.zone, 'fatigue');
+
+  // Heatmap check
+  const hm = snap.stats.heatmap;
+  assert.equal(hm.today, '2026-12-15');
+  assert.equal(hm.dates.length % 7, 0);
+  assert.ok(hm.endDate >= '2026-12-29'); // includes +2 future weeks
+  assert.equal(hm.byPlayer.f1['2026-12-14'].tss, 75);
+  assert.equal(hm.byPlayer.f1['2026-12-18'].plannedCount, 1);
+  assert.equal(hm.byPlayer.f1['2026-12-18'].tss, 0);
+  assert.equal(hm.byPlayer.f1['2026-12-20'].hasRace, true);
+  assert.equal(hm.byPlayer.f1['2026-12-19'], undefined); // Rozhodování excluded
+});
+
