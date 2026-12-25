@@ -231,8 +231,8 @@ export class RaceCanvas {
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, w, h);
 
-    const padLeft = isCompact ? 50 : 88;
-    const padRight = isCompact ? 34 : 108;
+    const padLeft = isCompact ? 38 : 88;
+    const padRight = isCompact ? 26 : 108;
     const padTop = isCompact ? 38 : 48;
     const padBottom = isCompact ? 26 : 36;
     const trackWidth = Math.max(120, w - padLeft - padRight);
@@ -283,7 +283,7 @@ export class RaceCanvas {
       this.hitBoxes.push({ id: p.id, x, y, r: isCompact ? 56 : 48, ry: Math.min(28, laneGap * 0.48) });
 
       // Pixel rank badge on left
-      this.drawLeftRankLabel(ctx, isCompact ? 24 : padLeft - 46, y, i + 1, p.color, isSelected);
+      this.drawLeftRankLabel(ctx, isCompact ? 19 : padLeft - 46, y, i + 1, p.color, isSelected, isCompact);
 
       // Draw sport-specific pixel sprite
       const unit = isCompact ? 2 : 3;
@@ -680,22 +680,30 @@ export class RaceCanvas {
     }
   }
 
-  drawLeftRankLabel(ctx, x, y, rank, color, isSelected) {
-    const bx = Math.round(x - 16);
-    const by = Math.round(y - 11);
-    // Hard 2px pixel shadow
-    this.pRect(ctx, bx + 2, by + 2, 32, 22, 'rgba(15, 23, 42, 0.28)');
-    this.pRect(ctx, bx, by, 32, 22, isSelected ? color : '#ffffff');
+  drawLeftRankLabel(ctx, x, y, rank, color, isSelected, isCompact = false) {
+    const bw = isCompact ? 24 : 32;
+    const bh = isCompact ? 20 : 22;
+    const bx = Math.round(x - bw / 2);
+    const by = Math.round(y - bh / 2);
+    const defaultFill =
+      rank === 1 ? '#fef3c7' : rank === 2 ? '#f1f5f9' : rank === 3 ? '#ffedd5' : '#ffffff';
+    const defaultText =
+      rank === 1 ? '#b45309' : rank === 2 ? '#334155' : rank === 3 ? '#9a3412' : '#111827';
+    // Hard pixel shadow
+    this.pRect(ctx, bx + 2, by + 2, bw, bh, 'rgba(15, 23, 42, 0.24)');
+    this.pRect(ctx, bx, by, bw, bh, isSelected ? color : defaultFill);
     // Pixel border
     ctx.strokeStyle = '#111827';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(bx, by, 32, 22);
+    ctx.lineWidth = isCompact ? 1.5 : 2;
+    ctx.strokeRect(bx, by, bw, bh);
 
-    ctx.fillStyle = isSelected ? '#ffffff' : rank === 1 ? '#b45309' : '#111827';
-    ctx.font = '700 10px "Silkscreen", "JetBrains Mono", monospace';
+    ctx.fillStyle = isSelected ? '#ffffff' : defaultText;
+    ctx.font = isCompact
+      ? '700 9px "Silkscreen", "JetBrains Mono", monospace'
+      : '700 10px "Silkscreen", "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`#${rank}`, x, y + 0.5);
+    ctx.fillText(isCompact ? String(rank) : `#${rank}`, x, y + 0.5);
   }
 
   /* ======================== PIXEL-ART RACER SPRITES ======================== */
@@ -1138,42 +1146,64 @@ export class RaceCanvas {
 
   drawRacerTag(ctx, x, y, player, highlighted, canvasWidth, padLeft = 88) {
     const isCompact = canvasWidth < 540;
-    const scoreText = formatMetricValue(player.currentValue ?? player.score, this.metric);
-    const shortName =
-      isCompact && player.name.length > 10 ? `${player.name.slice(0, 9)}…` : player.name;
-    const label = `${shortName}  ${scoreText}`;
+    const rawScoreText = formatMetricValue(player.currentValue ?? player.score, this.metric);
+    const scoreText = isCompact
+      ? rawScoreText.replace(/\s+(TSS|CTL)$/i, '')
+      : rawScoreText;
+    let shortName = player.name || '';
+    if (isCompact) {
+      const parts = shortName.trim().split(/\s+/);
+      if (parts.length >= 2) {
+        const first = parts[0].length > 8 ? `${parts[0].slice(0, 7)}…` : parts[0];
+        shortName = `${first} ${parts[parts.length - 1][0]}.`;
+      } else if (shortName.length > 9) {
+        shortName = `${shortName.slice(0, 8)}…`;
+      }
+    }
+    const sep = isCompact ? ' ' : '  ';
+    const label = `${shortName}${sep}${scoreText}`;
 
     ctx.save();
     ctx.font = isCompact
       ? '700 10px "JetBrains Mono", monospace'
       : '700 11px "JetBrains Mono", monospace';
     const textW = ctx.measureText(label).width;
-    const boxW = Math.round(textW + (isCompact ? 12 : 14));
-    const boxH = isCompact ? 19 : 21;
+    const stripeW = 3;
+    const padX = isCompact ? 6 : 7;
+    const boxW = Math.round(textW + padX * 2 + stripeW);
+    const boxH = isCompact ? 18 : 21;
 
-    const placeRight = x + 36 + boxW < canvasWidth - 10;
-    let bx = placeRight ? x + 32 : x - 32 - boxW;
-    bx = Math.round(Math.max(padLeft + 2, Math.min(canvasWidth - boxW - 8, bx)));
+    const placeRight = x + (isCompact ? 26 : 36) + boxW < canvasWidth - 6;
+    let bx = placeRight ? x + (isCompact ? 24 : 32) : x - (isCompact ? 24 : 32) - boxW;
+    bx = Math.round(Math.max(padLeft + 2, Math.min(canvasWidth - boxW - 6, bx)));
     const by = Math.round(y - boxH / 2);
 
-    // Hard 2px pixel shadow + crisp white pixel tag
-    this.pRect(ctx, bx + 2, by + 2, boxW, boxH, 'rgba(15, 23, 42, 0.28)');
-    this.pRect(ctx, bx, by, boxW, boxH, highlighted ? '#111827' : '#ffffff');
-    ctx.strokeStyle = highlighted ? player.color : '#111827';
-    ctx.lineWidth = 2;
+    // Subtle shadow + semi-transparent tag + player color stripe
+    this.pRect(ctx, bx + 2, by + 2, boxW, boxH, 'rgba(15, 23, 42, 0.2)');
+    this.pRect(
+      ctx,
+      bx,
+      by,
+      boxW,
+      boxH,
+      highlighted ? '#111827' : 'rgba(255, 255, 255, 0.92)'
+    );
+    this.pRect(ctx, bx, by, stripeW, boxH, player.color);
+    ctx.strokeStyle = highlighted ? player.color : 'rgba(17, 24, 39, 0.85)';
+    ctx.lineWidth = isCompact ? 1.5 : 2;
     ctx.strokeRect(bx, by, boxW, boxH);
 
     // Name
     ctx.fillStyle = highlighted ? '#ffffff' : '#111827';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const padX = isCompact ? 6 : 7;
-    ctx.fillText(shortName, bx + padX, y + 0.5);
+    const textStartX = bx + stripeW + padX - 1;
+    ctx.fillText(shortName, textStartX, y + 0.5);
 
     // Score in bold accent
-    const nameW = ctx.measureText(`${shortName}  `).width;
+    const nameW = ctx.measureText(`${shortName}${sep}`).width;
     ctx.fillStyle = highlighted ? '#fde68a' : '#0f172a';
-    ctx.fillText(scoreText, bx + padX + nameW, y + 0.5);
+    ctx.fillText(scoreText, textStartX + nameW, y + 0.5);
     ctx.restore();
   }
 }

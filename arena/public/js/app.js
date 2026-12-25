@@ -42,6 +42,66 @@ const LAYER_LABELS = {
 };
 
 const AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
+const THEME_STORAGE_KEY = 'arena_theme';
+const themeMediaQuery =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-color-scheme: dark)')
+    : null;
+
+function getSavedTheme() {
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === 'dark' || stored === 'light') return stored;
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function getInitialTheme() {
+  return getSavedTheme() || (themeMediaQuery?.matches ? 'dark' : 'light');
+}
+
+function applyTheme(theme, { persist = false } = {}) {
+  const next = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', next === 'dark' ? '#0b0f17' : '#f4f5f7');
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  const toggleBtn = document.getElementById('themeToggleBtn');
+  if (toggleBtn) {
+    const isDark = next === 'dark';
+    toggleBtn.setAttribute('aria-pressed', String(isDark));
+    toggleBtn.setAttribute(
+      'title',
+      isDark ? 'Přepnout na světlý režim' : 'Přepnout na tmavý režim'
+    );
+    toggleBtn.setAttribute(
+      'aria-label',
+      isDark ? 'Přepnout na světlý režim' : 'Přepnout na tmavý režim'
+    );
+  }
+  const menuLabel = document.getElementById('themeMenuLabel');
+  const menuSub = document.getElementById('themeMenuSub');
+  if (menuLabel) {
+    menuLabel.textContent = next === 'dark' ? 'Světlý režim' : 'Tmavý režim';
+  }
+  if (menuSub) {
+    menuSub.textContent =
+      next === 'dark' ? 'Aktivní: tmavý vzhled' : 'Aktivní: světlý vzhled';
+  }
+}
+
+// Apply theme immediately on module load (no inline script required under CSP)
+applyTheme(getInitialTheme());
 
 const state = {
   viewMode: shouldShowWelcomeOnBoot() ? 'welcome' : 'room',
@@ -243,6 +303,10 @@ const els = {
   headerMenuBtn: document.getElementById('headerMenuBtn'),
   headerMenuLabel: document.getElementById('headerMenuLabel'),
   headerMenuDropdown: document.getElementById('headerMenuDropdown'),
+  themeToggleBtn: document.getElementById('themeToggleBtn'),
+  themeMenuBtn: document.getElementById('themeMenuBtn'),
+  themeMenuLabel: document.getElementById('themeMenuLabel'),
+  themeMenuSub: document.getElementById('themeMenuSub'),
   deviceIdentityBtn: document.getElementById('deviceIdentityBtn'),
   deviceIdentityLabel: document.getElementById('deviceIdentityLabel'),
   adminManageBtn: document.getElementById('adminManageBtn'),
@@ -895,7 +959,13 @@ function renderStandingsList(players) {
         rank === 1 ? 'Lídr závodu' : `-${formatMetricValue(gap, state.metric)}`;
       const selectedClass = p.id === state.selectedPlayerId ? 'is-selected' : '';
       const rankClass = rank <= 3 ? `rank-${rank}` : '';
-      const isMeTag = deviceMe && deviceMe.id === p.id ? '<span class="me-pill">Ty</span>' : '';
+      const isMe = Boolean(deviceMe && deviceMe.id === p.id);
+      const isMeClass = isMe ? 'is-me' : '';
+      const isMeTag = isMe ? '<span class="me-pill">Ty</span>' : '';
+      const progressPct =
+        leaderVal > 0
+          ? Math.max(0, Math.min(100, Math.round((p.currentValue / leaderVal) * 100)))
+          : 0;
 
       const questMeta =
         state.layer === 'all' && p.questStats?.completed > 0
@@ -903,7 +973,11 @@ function renderStandingsList(players) {
           : `<span>Série ${p.streak} d</span>`;
 
       return `
-        <li class="standing-row ${selectedClass}" data-player-id="${escapeHtml(p.id)}">
+        <li
+          class="standing-row ${selectedClass} ${isMeClass}"
+          data-player-id="${escapeHtml(p.id)}"
+          style="--row-progress: ${progressPct}%; --row-color: ${escapeHtml(p.color)}"
+        >
           <span class="rank-badge ${rankClass}">#${rank}</span>
           <span class="cap-chip" style="background: ${escapeHtml(p.color)}">${escapeHtml(p.capNumber)}</span>
           <div class="standing-info">
@@ -1277,6 +1351,18 @@ function renderDecisions() {
       .filter(Boolean)
       .join(' ');
 
+    const miniPollHtml =
+      abTotal > 0
+        ? `<span class="decision-mini-poll" title="Poměr hlasů A (${dec.votesA}) vs. B (${dec.votesB})">
+             <span>A ${pctA}%</span>
+             <span class="decision-mini-bar">
+               <span class="poll-bar-a" style="width:${pctA}%"></span>
+               <span class="poll-bar-b" style="width:${pctB}%"></span>
+             </span>
+             <span>${pctB}% B</span>
+           </span>`
+        : '';
+
     return `
       <details class="${cardClasses}" ${shouldOpenByDefault ? 'open' : ''}>
         <summary class="decision-summary">
@@ -1288,6 +1374,7 @@ function renderDecisions() {
             <h3 class="decision-title">${escapeHtml(dec.name)}</h3>
           </div>
           <div class="decision-summary-right">
+            ${miniPollHtml}
             ${statusBadge}
             <span class="decision-chevron" aria-hidden="true">▾</span>
           </div>
@@ -3241,7 +3328,29 @@ if (els.welcomeEnterCodeForm) {
   });
 }
 
+function toggleTheme() {
+  const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  applyTheme(current === 'dark' ? 'light' : 'dark', { persist: true });
+}
+
+if (els.themeToggleBtn) {
+  els.themeToggleBtn.addEventListener('click', toggleTheme);
+}
+
+if (els.themeMenuBtn) {
+  els.themeMenuBtn.addEventListener('click', toggleTheme);
+}
+
+if (themeMediaQuery && typeof themeMediaQuery.addEventListener === 'function') {
+  themeMediaQuery.addEventListener('change', (e) => {
+    if (!getSavedTheme()) {
+      applyTheme(e.matches ? 'dark' : 'light');
+    }
+  });
+}
+
 // Boot
+applyTheme(getInitialTheme());
 initColorPicker();
 if (state.viewMode === 'welcome') {
   showWelcomeScreen();

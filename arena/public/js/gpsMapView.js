@@ -543,23 +543,88 @@ export class GpsMapView {
       return;
     }
 
-    wrap.innerHTML = players
-      .map((p) => {
-        const hidden = this.hiddenPlayerIds.has(p.id);
-        return `
+    const me = this.getDevicePlayer?.();
+    const focusPlayer = (me && players.find((p) => p.id === me.id)) || players[0];
+    const hasHidden = this.hiddenPlayerIds.size > 0;
+    const isSingleFocus = players.length >= 3 && this.hiddenPlayerIds.size >= players.length - 1;
+    let quickChipHtml = '';
+    if (players.length >= 3 && focusPlayer) {
+      const focusLabel =
+        me && focusPlayer.id === me.id
+          ? 'Jen já'
+          : `Jen ${escapeHtml(String(focusPlayer.name || '').split(' ')[0] || '1.')}`;
+      quickChipHtml = `
+        <button
+          type="button"
+          class="curve-chip is-quick-toggle ${isSingleFocus ? 'is-active' : ''}"
+          data-quick-map-toggle="1"
+          aria-pressed="${String(isSingleFocus)}"
+        >
+          ${isSingleFocus ? 'Zobrazit všechny' : focusLabel}
+        </button>
+      `;
+      if (hasHidden && !isSingleFocus) {
+        quickChipHtml += `
           <button
             type="button"
-            class="curve-chip ${hidden ? 'is-off' : ''}"
-            data-map-player-id="${escapeHtml(p.id)}"
-            aria-pressed="${String(!hidden)}"
+            class="curve-chip is-quick-toggle"
+            data-quick-map-reset="1"
           >
-            <span class="curve-chip-dot" style="background:${escapeHtml(p.color)}"></span>
-            <span>${escapeHtml(p.name)}</span>
-            <strong>${p.tracksCount}</strong>
+            Všichni
           </button>
         `;
-      })
-      .join('');
+      }
+    }
+
+    wrap.innerHTML =
+      quickChipHtml +
+      players
+        .map((p) => {
+          const hidden = this.hiddenPlayerIds.has(p.id);
+          return `
+            <button
+              type="button"
+              class="curve-chip ${hidden ? 'is-off' : ''}"
+              data-map-player-id="${escapeHtml(p.id)}"
+              aria-pressed="${String(!hidden)}"
+            >
+              <span class="curve-chip-dot" style="background:${escapeHtml(p.color)}"></span>
+              <span>${escapeHtml(p.name)}</span>
+              <strong>${p.tracksCount}</strong>
+            </button>
+          `;
+        })
+        .join('');
+
+    const applyFilterUpdate = () => {
+      this.renderPlayerChips();
+      this.renderHeaderAndControls();
+      this.renderTracks();
+      if (this.isFullscreen && this.historyEnabled) {
+        this.renderHistoryList({ preserveSelection: true });
+      }
+    };
+
+    const quickToggleBtn = wrap.querySelector('[data-quick-map-toggle]');
+    if (quickToggleBtn && focusPlayer) {
+      quickToggleBtn.addEventListener('click', () => {
+        if (this.hiddenPlayerIds.size >= players.length - 1) {
+          this.hiddenPlayerIds.clear();
+        } else {
+          this.hiddenPlayerIds = new Set(
+            players.filter((p) => p.id !== focusPlayer.id).map((p) => p.id)
+          );
+        }
+        applyFilterUpdate();
+      });
+    }
+    const quickResetBtn = wrap.querySelector('[data-quick-map-reset]');
+    if (quickResetBtn) {
+      quickResetBtn.addEventListener('click', () => {
+        this.hiddenPlayerIds.clear();
+        applyFilterUpdate();
+      });
+    }
 
     wrap.querySelectorAll('[data-map-player-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -570,12 +635,7 @@ export class GpsMapView {
         } else {
           this.hiddenPlayerIds.add(pid);
         }
-        this.renderPlayerChips();
-        this.renderHeaderAndControls();
-        this.renderTracks();
-        if (this.isFullscreen && this.historyEnabled) {
-          this.renderHistoryList({ preserveSelection: true });
-        }
+        applyFilterUpdate();
       });
     });
   }
