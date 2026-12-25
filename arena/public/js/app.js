@@ -2321,12 +2321,42 @@ function closeHeaderMenu() {
   if (els.headerMenuBtn) els.headerMenuBtn.setAttribute('aria-expanded', 'false');
 }
 
+function positionHeaderMenuDropdown() {
+  if (!els.headerMenuDropdown || !els.headerMenuWrap || els.headerMenuDropdown.hidden) return;
+  const dd = els.headerMenuDropdown;
+  const wrapRect = els.headerMenuWrap.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const margin = 12;
+
+  // Reset inline overrides before measuring natural width
+  dd.style.left = '';
+  dd.style.right = '';
+  const ddWidth = Math.min(dd.offsetWidth || 272, vw - margin * 2);
+
+  // Prefer right-aligned (desktop) when it fits inside the left margin
+  if (wrapRect.right - ddWidth >= margin) {
+    dd.style.right = '0';
+    dd.style.left = 'auto';
+  } else if (wrapRect.left + ddWidth <= vw - margin) {
+    // Fits left-aligned (typical when button wraps to left side on mobile)
+    dd.style.left = '0';
+    dd.style.right = 'auto';
+  } else {
+    // Clamp cleanly to viewport margins
+    dd.style.left = `${Math.round(margin - wrapRect.left)}px`;
+    dd.style.right = 'auto';
+  }
+}
+
 if (els.headerMenuBtn && els.headerMenuDropdown) {
   els.headerMenuBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     const isOpen = !els.headerMenuDropdown.hidden;
     els.headerMenuDropdown.hidden = isOpen;
     els.headerMenuBtn.setAttribute('aria-expanded', String(!isOpen));
+    if (!isOpen) {
+      positionHeaderMenuDropdown();
+    }
   });
 
   els.headerMenuDropdown.addEventListener('click', () => {
@@ -2336,6 +2366,12 @@ if (els.headerMenuBtn && els.headerMenuDropdown) {
   document.addEventListener('click', (e) => {
     if (els.headerMenuWrap && !els.headerMenuWrap.contains(e.target)) {
       closeHeaderMenu();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (els.headerMenuDropdown && !els.headerMenuDropdown.hidden) {
+      positionHeaderMenuDropdown();
     }
   });
 }

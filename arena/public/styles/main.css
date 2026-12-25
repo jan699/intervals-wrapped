@@ -352,6 +352,7 @@ a {
   right: 0;
   z-index: 60;
   min-width: 264px;
+  max-width: calc(100vw - 24px);
   padding: 6px;
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
@@ -4580,6 +4581,13 @@ body.is-map-fullscreen {
     height: 17px;
     font-size: 0.65rem;
     padding: 0 4px;
+  }
+
+  .header-menu-dropdown {
+    left: 0;
+    right: auto;
+    min-width: 248px;
+    max-width: calc(100vw - 24px);
   }
 
   .layer-dropdown {
