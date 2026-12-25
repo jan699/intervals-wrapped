@@ -219,3 +219,108 @@ test('GPS map API flow: demo map, Intervals GPS sync, manual GPX upload, and Map
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('GPS map/sync runs round-robin across all players within period and regular /sync auto-prefetches newest GPS', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-gps-rr-'));
+  const now = new Date();
+  const isoDaysAgo = (d) => {
+    const dt = new Date(now);
+    dt.setDate(dt.getDate() - d);
+    return dt.toISOString().slice(0, 10);
+  };
+
+  const mockSyncFn = async ({ athleteId }) => {
+    if (athleteId === 'iA') {
+      return {
+        athleteId: 'iA',
+        profileName: 'Hráč A',
+        activities: [
+          { id: 'a-recent-1', date: isoDaysAgo(1), type: 'Kayaking', name: 'A1', layer: 'water', moving_time: 3600, distance: 6000, icu_training_load: 60 },
+          { id: 'a-recent-2', date: isoDaysAgo(3), type: 'Kayaking', name: 'A2', layer: 'water', moving_time: 3600, distance: 6000, icu_training_load: 60 },
+          { id: 'a-old-60', date: isoDaysAgo(60), type: 'Kayaking', name: 'A60', layer: 'water', moving_time: 3600, distance: 6000, icu_training_load: 60 },
+        ],
+        wellness: [],
+        events: [],
+        omittedStravaCount: 0,
+      };
+    }
+    return {
+      athleteId: 'iB',
+      profileName: 'Hráč B',
+      activities: [
+        { id: 'b-recent-1', date: isoDaysAgo(2), type: 'Ride', name: 'B1', layer: 'cycling', moving_time: 3600, distance: 28000, icu_training_load: 70 },
+        { id: 'b-recent-2', date: isoDaysAgo(4), type: 'Ride', name: 'B2', layer: 'cycling', moving_time: 3600, distance: 28000, icu_training_load: 70 },
+      ],
+      wellness: [],
+      events: [],
+      omittedStravaCount: 0,
+    };
+  };
+
+  const fetchedIds = [];
+  const mockFetchMapFn = async ({ activityId }) => {
+    fetchedIds.push(activityId);
+    const pts = [
+      [50.11, 14.41],
+      [50.12, 14.42],
+    ];
+    return { polyline: encodePolyline(pts), bounds: computeTrackBounds(pts) };
+  };
+
+  const { server } = createArenaServer({
+    dataDir: tmpDir,
+    syncFn: mockSyncFn,
+    fetchMapFn: mockFetchMapFn,
+    remotePersistence: null,
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    await fetch(`${baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'RR Tým', code: 'RR-GPS' }),
+    });
+    await fetch(`${baseUrl}/api/rooms/RR-GPS/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Hráč A', athleteId: 'iA', apiKey: 'keyA' }),
+    });
+    await fetch(`${baseUrl}/api/rooms/RR-GPS/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Hráč B', athleteId: 'iB', apiKey: 'keyB' }),
+    });
+
+    // Batch of 2 with period=30d MUST pick 1 from A and 1 from B (round-robin!) and ignore 60d old activity
+    const r1 = await (
+      await fetch(`${baseUrl}/api/rooms/RR-GPS/map/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ period: '30d', layer: 'all', maxBatch: 2 }),
+      })
+    ).json();
+    assert.equal(r1.checkedCount, 2);
+    assert.equal(r1.withGpsCount, 2);
+    assert.equal(r1.remainingCount, 2); // only a-recent-2 & b-recent-2 remain in 30d!
+    assert.deepEqual([...fetchedIds].sort(), ['a-recent-1', 'b-recent-1']);
+
+    // Regular /sync automatically pre-fetches the remaining 2 newest 30d GPS tracks
+    const regSync = await (
+      await fetch(`${baseUrl}/api/rooms/RR-GPS/sync`, { method: 'POST' })
+    ).json();
+    assert.equal(regSync.gpsTracksFetched, 2);
+
+    // 60-day-old activity is still pending when viewing 90d
+    const map90 = await (await fetch(`${baseUrl}/api/rooms/RR-GPS/map?layer=all&period=90d`)).json();
+    assert.equal(map90.tracksCount, 4);
+    assert.equal(map90.pendingGpsCount, 1);
+  } finally {
+    server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

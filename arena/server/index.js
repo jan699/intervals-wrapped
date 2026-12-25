@@ -19,7 +19,7 @@ import {
   parseIntervalsCsv,
   postActivityMessageInIntervals,
   syncAthleteFromIntervals,
-  syncMissingGpsTracks,
+  syncRoomGpsRoundRobin,
 } from './intervals.js';
 import { ArenaStore } from './store.js';
 
@@ -508,6 +508,31 @@ export function createArenaServer({
               results.push({ id: player.id, name: player.name, status: 'error', error: err.message });
             }
           }
+          // Auto pre-fetch GPS for up to 8 newest outdoor workouts (last 30d) so new trainings appear on Map automatically
+          const { oldest: recentOldest, newest: recentNewest } = getPeriodRange('30d');
+          const gpsEntries = [];
+          for (const player of room.players) {
+            if (player.hidden || player.isDemo) continue;
+            const personalKey =
+              player.source === 'api' && player.encryptedApiKey ? store.getPlayerApiKey(player) : null;
+            const keyToUse = personalKey || (player.source === 'followed' ? roomTeamKey : null) || roomTeamKey;
+            if (!keyToUse) continue;
+            gpsEntries.push({ activities: player.activities || [], apiKey: keyToUse });
+          }
+          const gpsPrefetch =
+            gpsEntries.length > 0
+              ? await syncRoomGpsRoundRobin({
+                  playerEntries: gpsEntries,
+                  maxBatch: 8,
+                  oldest: recentOldest,
+                  newest: recentNewest,
+                  layer: 'all',
+                  fetchMapFn,
+                }).catch(() => ({ checkedCount: 0, withGpsCount: 0 }))
+              : { checkedCount: 0, withGpsCount: 0 };
+          if (gpsPrefetch.checkedCount > 0) {
+            store.save();
+          }
           await store.flush();
 
           const okResults = results.filter((r) => r.status === 'ok');
@@ -516,6 +541,7 @@ export function createArenaServer({
             totalActivities: okResults.reduce((s, r) => s + (r.count || 0), 0),
             totalEvents: okResults.reduce((s, r) => s + (r.eventsCount || 0), 0),
             totalDecisions: okResults.reduce((s, r) => s + (r.decisionsCount || 0), 0),
+            gpsTracksFetched: gpsPrefetch.withGpsCount || 0,
             results,
           });
         }
@@ -663,53 +689,58 @@ export function createArenaServer({
           });
         }
 
-        // POST /api/rooms/:code/map/sync (fetch missing GPS tracks from Intervals.icu)
+        // POST /api/rooms/:code/map/sync (fetch missing GPS tracks round-robin across all players for period/layer)
         if (method === 'POST' && subRoute === 'map/sync') {
           const room = store.getRoom(roomCode);
           if (!room) {
             return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
           }
           if (room.isDemo) {
-            return sendJson(res, 200, { ok: true, checkedCount: 0, withGpsCount: 0, remainingCount: 0 });
+            return sendJson(res, 200, {
+              ok: true,
+              checkedCount: 0,
+              withGpsCount: 0,
+              remainingCount: 0,
+              rateLimited: false,
+            });
           }
+
+          const body = await readJsonBody(req);
+          const rawPeriod = String(body.period || 'all');
+          const hasPeriodRange = ['7d', '30d', '90d', 'season'].includes(rawPeriod);
+          const range = hasPeriodRange ? getPeriodRange(rawPeriod) : { oldest: null, newest: null };
+          const layer = SPORT_LAYERS[body.layer] ? body.layer : 'all';
+          const maxBatch = Math.max(1, Math.min(40, Number(body.maxBatch) || 32));
 
           const teamApiKey = store.getRoomTeamApiKey(room);
-          let totalChecked = 0;
-          let totalWithGps = 0;
-          let totalRemaining = 0;
-          let budgetLeft = 36;
-
+          const playerEntries = [];
           for (const p of (room.players || []).filter((pl) => !pl.hidden && !pl.isDemo)) {
-            const apiKey = store.getPlayerApiKey(p) || (p.source === 'followed' ? teamApiKey : null) || teamApiKey;
+            const apiKey =
+              store.getPlayerApiKey(p) || (p.source === 'followed' ? teamApiKey : null) || teamApiKey;
             if (!apiKey) continue;
-            if (budgetLeft <= 0) {
-              totalRemaining += (p.activities || []).filter(
-                (a) => !a.gpsChecked && isGpsCandidateActivity(a)
-              ).length;
-              continue;
-            }
-            const resSync = await syncMissingGpsTracks({
-              activities: p.activities || [],
-              apiKey,
-              maxPerSync: Math.min(18, budgetLeft),
-              fetchMapFn,
-            });
-            totalChecked += resSync.checkedCount;
-            totalWithGps += resSync.withGpsCount;
-            totalRemaining += resSync.remainingCount;
-            budgetLeft -= resSync.checkedCount;
+            playerEntries.push({ activities: p.activities || [], apiKey });
           }
 
-          if (totalChecked > 0) {
+          const resSync = await syncRoomGpsRoundRobin({
+            playerEntries,
+            maxBatch,
+            oldest: range.oldest,
+            newest: range.newest,
+            layer,
+            fetchMapFn,
+          });
+
+          if (resSync.checkedCount > 0) {
             store.save();
             await store.flush();
           }
 
           return sendJson(res, 200, {
             ok: true,
-            checkedCount: totalChecked,
-            withGpsCount: totalWithGps,
-            remainingCount: totalRemaining,
+            checkedCount: resSync.checkedCount,
+            withGpsCount: resSync.withGpsCount,
+            remainingCount: resSync.remainingCount,
+            rateLimited: Boolean(resSync.rateLimited),
           });
         }
 
