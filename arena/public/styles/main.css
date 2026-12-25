@@ -3900,6 +3900,172 @@ a {
   display: block;
 }
 
+/* ==================== GPS HEATMAP VIEW ==================== */
+.map-toolbar {
+  align-items: center;
+}
+
+.map-toolbar-left,
+.map-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.map-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.map-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.map-status-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+
+.map-heat-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.map-heat-legend[hidden] {
+  display: none;
+}
+
+.map-heat-grad {
+  display: inline-block;
+  width: 78px;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0284c7 0%, #10b981 35%, #facc15 65%, #f97316 84%, #dc2626 100%);
+}
+
+.map-action-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gps-map-stage {
+  position: relative;
+  width: 100%;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: #e5e7eb;
+}
+
+.gps-map-canvas {
+  width: 100%;
+  height: clamp(380px, 60vh, 620px);
+  z-index: 1;
+}
+
+.gps-heat-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 350;
+}
+
+.map-player-chips {
+  margin-top: 2px;
+}
+
+.mapy-key-hint {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  border: 1px dashed var(--border-strong);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.mapy-key-hint code {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.mapy-key-hint a {
+  color: var(--accent-water);
+  font-weight: 600;
+}
+
+.map-popup {
+  font-family: var(--font-sans);
+  min-width: 190px;
+}
+
+.map-popup-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  margin-bottom: 3px;
+}
+
+.map-popup-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.map-popup-sport {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.map-popup-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #111827;
+  margin-bottom: 2px;
+}
+
+.map-popup-meta {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: #6b7280;
+  margin-bottom: 6px;
+}
+
+.map-popup-link {
+  display: inline-block;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #0284c7;
+  text-decoration: none;
+}
+
+.map-popup-link:hover {
+  text-decoration: underline;
+}
+
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 1040px) {
   .arena-grid,
@@ -3944,17 +4110,26 @@ a {
     border-top: 1px solid var(--border-subtle);
     background: rgba(255, 255, 255, 0.96);
     backdrop-filter: blur(10px);
-    padding: 6px 4px calc(8px + env(safe-area-inset-bottom, 0px));
-    gap: 2px;
+    padding: 6px 2px calc(8px + env(safe-area-inset-bottom, 0px));
+    gap: 1px;
     box-shadow: 0 -4px 16px rgba(17, 24, 39, 0.06);
   }
 
   .main-nav-tab {
     flex-direction: column;
     gap: 2px;
-    padding: 6px 2px;
-    font-size: 0.7rem;
+    padding: 5px 1px;
+    font-size: 0.65rem;
     position: relative;
+  }
+
+  .gps-map-canvas {
+    height: 360px;
+  }
+
+  .map-toolbar-left,
+  .map-toolbar-right {
+    width: 100%;
   }
 
   .nav-badge {

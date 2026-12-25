@@ -2,16 +2,28 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildRaceSnapshot, METRICS, SPORT_LAYERS } from './analytics.js';
-import { createFirebasePersistenceFromEnv } from './firebase.js';
 import {
+  buildRaceSnapshot,
+  classifySportLayer,
+  getPeriodRange,
+  METRICS,
+  SPORT_LAYERS,
+} from './analytics.js';
+import { createFirebasePersistenceFromEnv } from './firebase.js';
+import { parseGpxXml } from './gpx.js';
+import {
+  fetchActivityMapFromIntervals,
   fetchFollowedAthletes,
+  isGpsCandidateActivity,
   markDecisionDoneInIntervals,
   parseIntervalsCsv,
   postActivityMessageInIntervals,
   syncAthleteFromIntervals,
+  syncMissingGpsTracks,
 } from './intervals.js';
 import { ArenaStore } from './store.js';
+
+const MAPY_ALLOWED_MAPSETS = new Set(['basic', 'outdoor', 'winter', 'aerial']);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
@@ -38,14 +50,14 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-function readJsonBody(req, maxBytes = 6 * 1024 * 1024) {
+function readJsonBody(req, maxBytes = 10 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size > maxBytes) {
-        reject(new Error('Požadavek je příliš velký (max 6 MB).'));
+        reject(new Error('Požadavek je příliš velký (max 10 MB).'));
         req.destroy();
         return;
       }
@@ -95,6 +107,7 @@ export function createArenaServer({
   markDecisionFn = markDecisionDoneInIntervals,
   fetchFollowedFn = fetchFollowedAthletes,
   postMessageFn = postActivityMessageInIntervals,
+  fetchMapFn = fetchActivityMapFromIntervals,
   remotePersistence = undefined,
 } = {}) {
   const resolvedDataDir = dataDir || process.env.DATA_DIR || path.resolve(__dirname, '..', 'data');
@@ -113,6 +126,44 @@ export function createArenaServer({
     const method = req.method || 'GET';
 
     try {
+      // Proxy Mapy.com raster tiles without exposing MAPY_API_KEY to the browser
+      const mapyTileMatch = /^\/api\/maptiles\/mapy\/([a-z]+)\/(\d+)\/(\d+)\/(\d+)$/.exec(pathname);
+      if (method === 'GET' && mapyTileMatch) {
+        const [, mapset, z, x, y] = mapyTileMatch;
+        if (!MAPY_ALLOWED_MAPSETS.has(mapset)) {
+          return sendJson(res, 400, { error: 'Nepodporovaná mapová vrstva Mapy.com.' });
+        }
+        const apiKey = String(process.env.MAPY_API_KEY || '').trim();
+        if (!apiKey) {
+          return sendJson(res, 503, { error: 'MAPY_API_KEY není na serveru nastaven.' });
+        }
+        const upstreamUrl = `https://api.mapy.com/v1/maptiles/${mapset}/256/${z}/${x}/${y}?apikey=${encodeURIComponent(
+          apiKey
+        )}`;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          const tileRes = await fetch(upstreamUrl, {
+            headers: { 'User-Agent': 'IntervalsArena/1.0' },
+            signal: controller.signal,
+          });
+          if (!tileRes.ok) {
+            res.writeHead(tileRes.status === 404 ? 404 : 502);
+            res.end();
+            return;
+          }
+          const buf = Buffer.from(await tileRes.arrayBuffer());
+          res.writeHead(200, {
+            'Content-Type': tileRes.headers.get('content-type') || 'image/png',
+            'Cache-Control': 'public, max-age=86400',
+          });
+          res.end(buf);
+          return;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
       if (pathname.startsWith('/api/')) {
         await store.init();
       }
@@ -123,6 +174,7 @@ export function createArenaServer({
           ok: true,
           storage: store.storageMode,
           hasTeamApiKey: Boolean(process.env.INTERVALS_TEAM_API_KEY),
+          hasMapyApiKey: Boolean(process.env.MAPY_API_KEY),
           layers: SPORT_LAYERS,
           metrics: METRICS,
         });
@@ -530,6 +582,187 @@ export function createArenaServer({
             answer,
             syncedToIntervals,
             intervalsSyncError,
+          });
+        }
+
+        // GET /api/rooms/:code/map?layer=all&period=30d (GPS tracks for heatmap)
+        if (method === 'GET' && subRoute === 'map') {
+          const room = store.getRoom(roomCode);
+          if (!room) {
+            return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
+          }
+
+          const layer = SPORT_LAYERS[url.searchParams.get('layer')] ? url.searchParams.get('layer') : 'all';
+          const rawPeriod = url.searchParams.get('period') || '30d';
+          const period = ['7d', '30d', '90d', 'season'].includes(rawPeriod) ? rawPeriod : '30d';
+          const { oldest, newest, label: periodLabel } = getPeriodRange(period);
+
+          const visiblePlayers = (room.players || []).filter((p) => !p.hidden);
+          const tracks = [];
+          const playerSummary = [];
+          let pendingGpsCount = 0;
+
+          for (const p of visiblePlayers) {
+            let pTracks = 0;
+            let pPending = 0;
+            for (const act of Array.isArray(p.activities) ? p.activities : []) {
+              const d = String(act.date || act.start_date_local || '').slice(0, 10);
+              if (!d || d < oldest || d > newest) continue;
+              const actLayer = act.layer || classifySportLayer(act.type, act.name, act.description);
+              if (layer !== 'all' && actLayer !== layer) continue;
+
+              if (act.polyline) {
+                pTracks += 1;
+                tracks.push({
+                  id: act.id,
+                  playerId: p.id,
+                  playerName: p.name,
+                  capNumber: p.capNumber || '1',
+                  playerColor: p.color || '#0EA5E9',
+                  date: d,
+                  name: act.name || act.type || 'Trénink',
+                  type: act.type || 'Workout',
+                  layer: actLayer,
+                  distanceKm: Math.round((Number(act.distance || 0) / 1000) * 10) / 10,
+                  movingMin: Math.round(Number(act.moving_time || 0) / 60),
+                  load: Math.round(Number(act.icu_training_load || 0)),
+                  polyline: act.polyline,
+                  bounds: act.bounds || null,
+                  gpsSource: act.gpsSource || 'intervals',
+                });
+              } else if (!act.gpsChecked && isGpsCandidateActivity(act)) {
+                pPending += 1;
+                pendingGpsCount += 1;
+              }
+            }
+            playerSummary.push({
+              id: p.id,
+              name: p.name,
+              capNumber: p.capNumber || '1',
+              color: p.color || '#0EA5E9',
+              tracksCount: pTracks,
+              pendingGpsCount: pPending,
+            });
+          }
+
+          tracks.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+          return sendJson(res, 200, {
+            roomCode: room.code,
+            isDemo: Boolean(room.isDemo),
+            layer,
+            period,
+            periodLabel,
+            oldest,
+            newest,
+            hasMapyApiKey: Boolean(process.env.MAPY_API_KEY),
+            tracksCount: tracks.length,
+            pendingGpsCount,
+            players: playerSummary,
+            tracks,
+          });
+        }
+
+        // POST /api/rooms/:code/map/sync (fetch missing GPS tracks from Intervals.icu)
+        if (method === 'POST' && subRoute === 'map/sync') {
+          const room = store.getRoom(roomCode);
+          if (!room) {
+            return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
+          }
+          if (room.isDemo) {
+            return sendJson(res, 200, { ok: true, checkedCount: 0, withGpsCount: 0, remainingCount: 0 });
+          }
+
+          const teamApiKey = store.getRoomTeamApiKey(room);
+          let totalChecked = 0;
+          let totalWithGps = 0;
+          let totalRemaining = 0;
+          let budgetLeft = 36;
+
+          for (const p of (room.players || []).filter((pl) => !pl.hidden && !pl.isDemo)) {
+            const apiKey = store.getPlayerApiKey(p) || (p.source === 'followed' ? teamApiKey : null) || teamApiKey;
+            if (!apiKey) continue;
+            if (budgetLeft <= 0) {
+              totalRemaining += (p.activities || []).filter(
+                (a) => !a.gpsChecked && isGpsCandidateActivity(a)
+              ).length;
+              continue;
+            }
+            const resSync = await syncMissingGpsTracks({
+              activities: p.activities || [],
+              apiKey,
+              maxPerSync: Math.min(18, budgetLeft),
+              fetchMapFn,
+            });
+            totalChecked += resSync.checkedCount;
+            totalWithGps += resSync.withGpsCount;
+            totalRemaining += resSync.remainingCount;
+            budgetLeft -= resSync.checkedCount;
+          }
+
+          if (totalChecked > 0) {
+            store.save();
+            await store.flush();
+          }
+
+          return sendJson(res, 200, {
+            ok: true,
+            checkedCount: totalChecked,
+            withGpsCount: totalWithGps,
+            remainingCount: totalRemaining,
+          });
+        }
+
+        // POST /api/rooms/:code/players/:playerId/gpx (manual .gpx upload)
+        const playerGpxMatch = /^players\/([^/]+)\/gpx$/.exec(subRoute);
+        if (method === 'POST' && playerGpxMatch) {
+          const playerId = decodeURIComponent(playerGpxMatch[1]);
+          const room = store.getRoom(roomCode);
+          if (!room) {
+            return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
+          }
+          if (room.isDemo) {
+            return sendJson(res, 400, {
+              error: 'Do ukázkové místnosti DEMO-POLO nelze nahrávat vlastní GPX soubory. Založ si vlastní místnost.',
+            });
+          }
+
+          const body = await readJsonBody(req);
+          const files = Array.isArray(body.files) ? body.files : [];
+          if (files.length === 0) {
+            return sendJson(res, 400, { error: 'Vyber alespoň jeden .gpx soubor.' });
+          }
+
+          const parsed = [];
+          const errors = [];
+          for (const f of files.slice(0, 25)) {
+            const filename = String(f?.filename || 'trasa.gpx');
+            try {
+              const rec = parseGpxXml(f?.content || '', filename);
+              parsed.push(rec);
+            } catch (err) {
+              errors.push({
+                filename,
+                error: err instanceof Error ? err.message : 'Neplatný GPX soubor.',
+              });
+            }
+          }
+
+          if (parsed.length === 0) {
+            return sendJson(res, 400, {
+              error: errors[0]?.error || 'Žádný z nahraných souborů neobsahuje platnou GPX trasu.',
+              errors,
+            });
+          }
+
+          const { addedCount } = store.appendPlayerGpxActivities(roomCode, playerId, parsed);
+          await store.flush();
+
+          return sendJson(res, 200, {
+            ok: true,
+            parsedCount: parsed.length,
+            addedCount,
+            errors,
           });
         }
 
