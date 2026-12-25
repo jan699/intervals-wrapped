@@ -3978,6 +3978,10 @@ a {
   z-index: 1;
 }
 
+.osm-light-tiles {
+  filter: grayscale(78%) brightness(1.09) contrast(0.88);
+}
+
 .gps-heat-canvas {
   position: absolute;
   top: 0;
