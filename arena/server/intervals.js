@@ -531,6 +531,101 @@ export async function syncMissingGpsTracks({
 }
 
 /**
+ * Fetches missing GPS tracks round-robin across multiple players in a room,
+ * optionally scoped to a date range (oldest..newest) and sport layer.
+ */
+export async function syncRoomGpsRoundRobin({
+  playerEntries = [],
+  maxBatch = 32,
+  oldest = null,
+  newest = null,
+  layer = 'all',
+  fetchMapFn = fetchActivityMapFromIntervals,
+}) {
+  const matchesFilter = (act) => {
+    if (!act || act.gpsChecked || !isGpsCandidateActivity(act)) return false;
+    const d = String(act.date || act.start_date_local || '').slice(0, 10);
+    if (oldest && (!d || d < oldest)) return false;
+    if (newest && (!d || d > newest)) return false;
+    if (layer && layer !== 'all') {
+      const actLayer = act.layer || classifySportLayer(act.type, act.name, act.description);
+      if (actLayer !== layer) return false;
+    }
+    return true;
+  };
+
+  // Build per-player newest-first queues
+  const queues = [];
+  for (const entry of playerEntries) {
+    if (!entry || !entry.apiKey || !Array.isArray(entry.activities)) continue;
+    const items = entry.activities
+      .filter(matchesFilter)
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    if (items.length > 0) {
+      queues.push({ apiKey: entry.apiKey, items, cursor: 0 });
+    }
+  }
+
+  // Round-robin pick up to maxBatch tasks across all players
+  const limit = Math.max(1, Math.min(40, Number(maxBatch) || 32));
+  const selected = [];
+  let progressed = true;
+  while (selected.length < limit && progressed) {
+    progressed = false;
+    for (const q of queues) {
+      if (selected.length >= limit) break;
+      if (q.cursor < q.items.length) {
+        selected.push({ act: q.items[q.cursor], apiKey: q.apiKey });
+        q.cursor += 1;
+        progressed = true;
+      }
+    }
+  }
+
+  let checkedCount = 0;
+  let withGpsCount = 0;
+  let rateLimited = false;
+
+  const CONCURRENCY = 4;
+  for (let i = 0; i < selected.length; i += CONCURRENCY) {
+    const slice = selected.slice(i, i + CONCURRENCY);
+    await Promise.all(
+      slice.map(async ({ act, apiKey }) => {
+        try {
+          const mapData = await fetchMapFn({ activityId: act.id, apiKey });
+          if (mapData === null) return; // transient error -> retry later
+          act.gpsChecked = true;
+          checkedCount += 1;
+          if (mapData.polyline) {
+            act.polyline = mapData.polyline;
+            act.bounds = mapData.bounds;
+            act.gpsSource = 'intervals';
+            withGpsCount += 1;
+          }
+        } catch (err) {
+          if (err?.status === 429) {
+            rateLimited = true;
+          }
+        }
+      })
+    );
+
+    if (rateLimited) break;
+    if (i + CONCURRENCY < selected.length) {
+      await new Promise((r) => setTimeout(r, 120));
+    }
+  }
+
+  let remainingCount = 0;
+  for (const entry of playerEntries) {
+    if (!entry || !entry.apiKey || !Array.isArray(entry.activities)) continue;
+    remainingCount += entry.activities.filter(matchesFilter).length;
+  }
+
+  return { checkedCount, withGpsCount, remainingCount, rateLimited };
+}
+
+/**
  * Lightweight RFC 4180 CSV parser for Intervals.icu activity exports
  * (Activities → Options → Download CSV). Useful when workouts come from Strava.
  */

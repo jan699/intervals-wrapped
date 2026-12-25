@@ -184,6 +184,8 @@ export class GpsMapView {
     this.userPickedBasemap = false;
     this.hiddenPlayerIds = new Set();
     this.isSyncingGps = false;
+    this.syncAbortRequested = false;
+    this.syncProgress = null;
     this.hasFittedOnce = false;
     this.lastLoadedSignature = null;
 
@@ -219,7 +221,12 @@ export class GpsMapView {
 
     if (this.els.mapSyncGpsBtn) {
       this.els.mapSyncGpsBtn.addEventListener('click', () => {
-        this.syncMissingGps();
+        if (this.isSyncingGps) {
+          this.syncAbortRequested = true;
+          this.renderHeaderAndControls();
+        } else {
+          this.syncMissingGps();
+        }
       });
     }
 
@@ -393,7 +400,10 @@ export class GpsMapView {
     const totalKm = Math.round(visible.reduce((sum, t) => sum + (t.distanceKm || 0), 0) * 10) / 10;
 
     if (this.els.mapStatusText) {
-      if (visible.length === 0) {
+      if (this.isSyncingGps && this.syncProgress) {
+        const { done, total, found } = this.syncProgress;
+        this.els.mapStatusText.textContent = `Stahuji GPS pro všechny hráče… ${done} / ${total} (${found} tras nalezeno)`;
+      } else if (visible.length === 0) {
         this.els.mapStatusText.textContent =
           this.data.pendingGpsCount > 0
             ? `Zatím 0 zobrazených tras · ${this.data.pendingGpsCount} aktivit čeká na stažení GPS z Intervals.icu.`
@@ -407,11 +417,16 @@ export class GpsMapView {
 
     if (this.els.mapSyncGpsBtn) {
       const pending = this.data.pendingGpsCount || 0;
-      this.els.mapSyncGpsBtn.hidden = Boolean(this.data.isDemo) || pending <= 0;
-      this.els.mapSyncGpsBtn.disabled = this.isSyncingGps;
-      this.els.mapSyncGpsBtn.textContent = this.isSyncingGps
-        ? 'Stahuji GPS…'
-        : `Dotáhnout GPS (${pending})`;
+      this.els.mapSyncGpsBtn.hidden = Boolean(this.data.isDemo) || (!this.isSyncingGps && pending <= 0);
+      this.els.mapSyncGpsBtn.disabled = this.isSyncingGps && this.syncAbortRequested;
+      if (this.isSyncingGps) {
+        const prog = this.syncProgress ? ` (${this.syncProgress.done}/${this.syncProgress.total})` : '';
+        this.els.mapSyncGpsBtn.textContent = this.syncAbortRequested
+          ? 'Zastavuji…'
+          : `Zastavit${prog}`;
+      } else {
+        this.els.mapSyncGpsBtn.textContent = `Dotáhnout vše (${pending})`;
+      }
     }
 
     if (this.els.mapUploadGpxBtn) {
@@ -628,26 +643,65 @@ export class GpsMapView {
   async syncMissingGps() {
     if (this.isSyncingGps) return;
     this.isSyncingGps = true;
+    this.syncAbortRequested = false;
+
+    const roomCode = this.getRoomCode();
+    const period = this.getPeriod();
+    const layer = this.getLayer();
+    const initialTotal = Math.max(1, this.data?.pendingGpsCount || 0);
+    let totalChecked = 0;
+    let totalFound = 0;
+    let remaining = initialTotal;
+    let staleLoops = 0;
+
+    this.syncProgress = { done: 0, total: initialTotal, found: 0 };
     this.renderHeaderAndControls();
 
     try {
-      const roomCode = this.getRoomCode();
-      const res = await this.apiFetch(`/api/rooms/${encodeURIComponent(roomCode)}/map/sync`, {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-      this.showToast(
-        res.withGpsCount > 0
-          ? `Načteno ${res.withGpsCount} nových GPS tras${
-              res.remainingCount > 0 ? ` (zbývá ${res.remainingCount})` : ''
-            }.`
-          : `Zkontrolováno ${res.checkedCount} aktivit, bez nových GPS souřadnic.`
-      );
-      await this.load({ force: true, autoFit: true });
+      while (!this.syncAbortRequested && remaining > 0) {
+        const res = await this.apiFetch(`/api/rooms/${encodeURIComponent(roomCode)}/map/sync`, {
+          method: 'POST',
+          body: JSON.stringify({ period, layer, maxBatch: 32 }),
+        });
+
+        totalChecked += res.checkedCount || 0;
+        totalFound += res.withGpsCount || 0;
+        remaining = res.remainingCount || 0;
+
+        this.syncProgress = {
+          done: totalChecked,
+          total: Math.max(initialTotal, totalChecked + remaining),
+          found: totalFound,
+        };
+
+        // Reload map live after each batch so tracks appear across all players as they download
+        await this.load({ force: true, autoFit: totalChecked <= 32 });
+
+        if (res.rateLimited) {
+          await new Promise((r) => setTimeout(r, 2000));
+          continue;
+        }
+        if ((res.checkedCount || 0) === 0) {
+          staleLoops += 1;
+          if (staleLoops >= 2) break;
+        } else {
+          staleLoops = 0;
+        }
+      }
+
+      if (this.syncAbortRequested) {
+        this.showToast(`Stahování pozastaveno (${totalFound} nových GPS tras uloženo).`);
+      } else if (totalFound > 0) {
+        this.showToast(`Hotovo! Načteno ${totalFound} GPS tras pro všechny hráče v období.`);
+      } else {
+        this.showToast(`Zkontrolováno ${totalChecked} aktivit, bez nových GPS souřadnic.`);
+      }
     } catch (err) {
       this.showToast(err.message || 'Synchronizace GPS tras selhala.');
     } finally {
       this.isSyncingGps = false;
+      this.syncAbortRequested = false;
+      this.syncProgress = null;
       this.renderHeaderAndControls();
     }
   }
