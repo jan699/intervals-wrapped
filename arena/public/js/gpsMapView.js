@@ -1,4 +1,4 @@
-import { escapeHtml, formatFullDate } from './format.js';
+import { escapeHtml, formatFullDate, formatShortDate } from './format.js';
 
 const SPORT_META = {
   water: { label: 'Voda', color: '#0284C7' },
@@ -188,6 +188,7 @@ export class GpsMapView {
     this.map = null;
     this.tileLayer = null;
     this.routeLayerGroup = null;
+    this.focusLayerGroup = null;
     this.heatCanvas = null;
     this.heatCtx = null;
 
@@ -203,6 +204,21 @@ export class GpsMapView {
     this.hasFittedOnce = false;
     this.lastLoadedSignature = null;
 
+    this.isFullscreen = false;
+    this.historyEnabled = true;
+    this.focusedTrackIndex = 0;
+    this.focusedTrackId = null;
+    this._scrollRaf = null;
+    this._fitDebounceTimer = null;
+    this._suppressScrollSync = false;
+    this._boundFsKeydown = (e) => this.handleFullscreenKeydown(e);
+    this._boundWindowResize = () => {
+      if (this.isFullscreen) {
+        this.updateHistorySpacers({ recenter: true });
+        this.invalidateSize();
+      }
+    };
+
     this.bindControls();
   }
 
@@ -213,6 +229,9 @@ export class GpsMapView {
           this.renderMode = btn.dataset.mapMode || 'heat';
           this.els.mapModeBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
           this.renderTracks();
+          if (this.isFullscreen && this.historyEnabled) {
+            this.applyFocusedTrack(this.focusedTrackIndex, { fit: false });
+          }
         });
       });
     }
@@ -231,6 +250,59 @@ export class GpsMapView {
       this.els.mapFitBoundsBtn.addEventListener('click', () => {
         this.fitToVisibleTracks();
       });
+    }
+
+    if (this.els.mapFullscreenBtn) {
+      this.els.mapFullscreenBtn.addEventListener('click', () => {
+        this.setFullscreen(true);
+      });
+    }
+
+    if (this.els.mapExitFullscreenBtn) {
+      this.els.mapExitFullscreenBtn.addEventListener('click', () => {
+        this.setFullscreen(false);
+      });
+    }
+
+    if (this.els.mapFsFitBtn) {
+      this.els.mapFsFitBtn.addEventListener('click', () => {
+        const visible = this.getVisibleTracks();
+        if (this.isFullscreen && this.historyEnabled && visible[this.focusedTrackIndex]) {
+          this.fitToTrack(visible[this.focusedTrackIndex]);
+        } else {
+          this.fitToVisibleTracks();
+        }
+      });
+    }
+
+    if (this.els.mapHistoryToggleBtn) {
+      this.els.mapHistoryToggleBtn.addEventListener('click', () => {
+        this.setHistoryEnabled(!this.historyEnabled);
+      });
+    }
+
+    if (this.els.gpsHistoryCloseBtn) {
+      this.els.gpsHistoryCloseBtn.addEventListener('click', () => {
+        this.setHistoryEnabled(false);
+      });
+    }
+
+    if (this.els.gpsHistoryPrevBtn) {
+      this.els.gpsHistoryPrevBtn.addEventListener('click', () => {
+        this.stepHistory(-1);
+      });
+    }
+
+    if (this.els.gpsHistoryNextBtn) {
+      this.els.gpsHistoryNextBtn.addEventListener('click', () => {
+        this.stepHistory(1);
+      });
+    }
+
+    if (this.els.gpsHistoryScroller) {
+      this.els.gpsHistoryScroller.addEventListener('scroll', () => {
+        this.onHistoryScroll();
+      }, { passive: true });
     }
 
     if (this.els.mapSyncGpsBtn) {
@@ -278,6 +350,7 @@ export class GpsMapView {
     });
 
     this.routeLayerGroup = L.layerGroup().addTo(this.map);
+    this.focusLayerGroup = L.layerGroup().addTo(this.map);
 
     // Create dedicated HTML5 Canvas overlay inside Leaflet's overlayPane for crisp 60fps heatmap rendering
     const overlayPane = this.map.getPanes().overlayPane;
@@ -368,7 +441,9 @@ export class GpsMapView {
       this.renderPlayerChips();
       this.renderTracks();
 
-      if (autoFit || !this.hasFittedOnce) {
+      if (this.isFullscreen && this.historyEnabled) {
+        this.renderHistoryList({ preserveSelection: true });
+      } else if (autoFit || !this.hasFittedOnce) {
         this.fitToVisibleTracks();
         this.hasFittedOnce = true;
       }
@@ -412,6 +487,12 @@ export class GpsMapView {
     if (!this.data) return;
     const visible = this.getVisibleTracks();
     const totalKm = Math.round(visible.reduce((sum, t) => sum + (t.distanceKm || 0), 0) * 10) / 10;
+
+    if (this.els.gpsFsCount) {
+      this.els.gpsFsCount.textContent = `${visible.length} GPS ${
+        visible.length === 1 ? 'trasa' : visible.length <= 4 ? 'trasy' : 'tras'
+      }`;
+    }
 
     if (this.els.mapStatusText) {
       if (this.isSyncingGps && this.syncProgress) {
@@ -492,6 +573,9 @@ export class GpsMapView {
         this.renderPlayerChips();
         this.renderHeaderAndControls();
         this.renderTracks();
+        if (this.isFullscreen && this.historyEnabled) {
+          this.renderHistoryList({ preserveSelection: true });
+        }
       });
     });
   }
@@ -506,12 +590,16 @@ export class GpsMapView {
     this.routeLayerGroup.clearLayers();
 
     const visible = this.getVisibleTracks();
+    const dimmingForHistory = this.isFullscreen && this.historyEnabled && visible.length > 0;
     if (this.els.mapHeatLegend) {
       this.els.mapHeatLegend.hidden = this.renderMode !== 'heat';
     }
 
     if (this.renderMode === 'heat') {
-      if (this.heatCanvas) this.heatCanvas.style.display = 'block';
+      if (this.heatCanvas) {
+        this.heatCanvas.style.display = 'block';
+        this.heatCanvas.style.opacity = dimmingForHistory ? '0.26' : '1';
+      }
       this.drawHeatCanvas();
 
       // Add subtle transparent clickable polylines so users can still inspect who trained on any hotspot
@@ -530,6 +618,7 @@ export class GpsMapView {
 
     if (this.heatCanvas) {
       this.heatCanvas.style.display = 'none';
+      this.heatCanvas.style.opacity = '1';
     }
 
     // Draw routes colored by player or by sport
@@ -542,26 +631,28 @@ export class GpsMapView {
       // Subtle light halo behind route for crisp contrast on satellite/topo maps
       L.polyline(track.points, {
         color: '#ffffff',
-        weight: 5.2,
-        opacity: 0.55,
+        weight: dimmingForHistory ? 3.5 : 5.2,
+        opacity: dimmingForHistory ? 0.2 : 0.55,
         interactive: false,
       }).addTo(this.routeLayerGroup);
 
       const line = L.polyline(track.points, {
         color,
-        weight: 3.1,
-        opacity: 0.82,
+        weight: dimmingForHistory ? 2.2 : 3.1,
+        opacity: dimmingForHistory ? 0.22 : 0.82,
         lineJoin: 'round',
         lineCap: 'round',
       });
 
-      line.on('mouseover', () => {
-        line.setStyle({ weight: 5, opacity: 1 });
-        line.bringToFront();
-      });
-      line.on('mouseout', () => {
-        line.setStyle({ weight: 3.1, opacity: 0.82 });
-      });
+      if (!dimmingForHistory) {
+        line.on('mouseover', () => {
+          line.setStyle({ weight: 5, opacity: 1 });
+          line.bringToFront();
+        });
+        line.on('mouseout', () => {
+          line.setStyle({ weight: 3.1, opacity: 0.82 });
+        });
+      }
       line.bindPopup(() => createTrackPopupHtml(track, track.points), { maxWidth: 260 });
       line.addTo(this.routeLayerGroup);
     }
@@ -651,6 +742,401 @@ export class GpsMapView {
     }
     if (bounds.isValid()) {
       this.map.fitBounds(bounds, { padding: [32, 32], maxZoom: 15 });
+    }
+  }
+
+  fitToTrack(track) {
+    if (!this.map || typeof window.L === 'undefined' || !track) return;
+    const L = window.L;
+    let bounds;
+    if (Array.isArray(track.bounds) && track.bounds.length === 4) {
+      bounds = L.latLngBounds([
+        [track.bounds[0], track.bounds[1]],
+        [track.bounds[2], track.bounds[3]],
+      ]);
+    } else if (Array.isArray(track.points) && track.points.length > 0) {
+      bounds = L.latLngBounds(track.points);
+    }
+    if (bounds && bounds.isValid()) {
+      this.map.fitBounds(bounds, { padding: [44, 44], maxZoom: 15, animate: true, duration: 0.32 });
+    }
+  }
+
+  updateHistoryToggleUi() {
+    if (!this.els.mapHistoryToggleBtn) return;
+    this.els.mapHistoryToggleBtn.setAttribute('aria-pressed', String(this.historyEnabled));
+    this.els.mapHistoryToggleBtn.classList.toggle('is-active', this.historyEnabled);
+    this.els.mapHistoryToggleBtn.textContent = this.historyEnabled ? 'Historie: Zap' : 'Historie: Vyp';
+  }
+
+  setFullscreen(open) {
+    const next = Boolean(open);
+    if (this.isFullscreen === next) return;
+    this.isFullscreen = next;
+
+    if (this.els.gpsMapWorkspace) {
+      this.els.gpsMapWorkspace.classList.toggle('is-fullscreen', next);
+    }
+    document.body.classList.toggle('is-map-fullscreen', next);
+    if (this.els.gpsFsBar) {
+      this.els.gpsFsBar.hidden = !next;
+    }
+    if (this.els.gpsHistoryPanel) {
+      this.els.gpsHistoryPanel.hidden = !(next && this.historyEnabled);
+    }
+    this.updateHistoryToggleUi();
+
+    if (next) {
+      document.addEventListener('keydown', this._boundFsKeydown);
+      window.addEventListener('resize', this._boundWindowResize);
+      this.ensureMapInitialized();
+      this.renderHeaderAndControls();
+      this.renderTracks();
+      if (this.historyEnabled) {
+        this.renderHistoryList({ preserveSelection: false });
+      }
+      this.invalidateSize();
+      setTimeout(() => {
+        if (!this.isFullscreen) return;
+        this.updateHistorySpacers({ recenter: true });
+        this.invalidateSize();
+        if (this.historyEnabled) {
+          const visible = this.getVisibleTracks();
+          if (visible[this.focusedTrackIndex]) {
+            this.fitToTrack(visible[this.focusedTrackIndex]);
+          }
+        }
+      }, 90);
+    } else {
+      document.removeEventListener('keydown', this._boundFsKeydown);
+      window.removeEventListener('resize', this._boundWindowResize);
+      if (this._fitDebounceTimer) {
+        clearTimeout(this._fitDebounceTimer);
+        this._fitDebounceTimer = null;
+      }
+      if (this.focusLayerGroup) this.focusLayerGroup.clearLayers();
+      if (this.els.gpsFocusHud) this.els.gpsFocusHud.hidden = true;
+      this.renderTracks();
+      this.invalidateSize();
+      setTimeout(() => {
+        this.invalidateSize();
+        this.fitToVisibleTracks();
+      }, 90);
+    }
+  }
+
+  setHistoryEnabled(enabled) {
+    this.historyEnabled = Boolean(enabled);
+    this.updateHistoryToggleUi();
+    if (this.els.gpsHistoryPanel) {
+      this.els.gpsHistoryPanel.hidden = !(this.isFullscreen && this.historyEnabled);
+    }
+
+    if (!this.isFullscreen) return;
+
+    if (this.historyEnabled) {
+      this.renderTracks();
+      this.renderHistoryList({ preserveSelection: true });
+      this.invalidateSize();
+      setTimeout(() => {
+        if (!this.isFullscreen || !this.historyEnabled) return;
+        this.updateHistorySpacers({ recenter: true });
+        this.invalidateSize();
+        const visible = this.getVisibleTracks();
+        if (visible[this.focusedTrackIndex]) {
+          this.fitToTrack(visible[this.focusedTrackIndex]);
+        }
+      }, 90);
+    } else {
+      if (this._fitDebounceTimer) {
+        clearTimeout(this._fitDebounceTimer);
+        this._fitDebounceTimer = null;
+      }
+      if (this.focusLayerGroup) this.focusLayerGroup.clearLayers();
+      if (this.els.gpsFocusHud) this.els.gpsFocusHud.hidden = true;
+      this.renderTracks();
+      this.invalidateSize();
+      setTimeout(() => {
+        this.invalidateSize();
+        this.fitToVisibleTracks();
+      }, 90);
+    }
+  }
+
+  handleFullscreenKeydown(e) {
+    if (!this.isFullscreen || !this.historyEnabled) return;
+    if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      this.stepHistory(-1);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      this.stepHistory(1);
+    }
+  }
+
+  updateHistorySpacers({ recenter = false } = {}) {
+    const scroller = this.els.gpsHistoryScroller;
+    if (!scroller || scroller.clientHeight <= 0) return;
+    const ITEM_HEIGHT = 68;
+    const pad = Math.max(0, Math.floor((scroller.clientHeight - ITEM_HEIGHT) / 2));
+    scroller.style.paddingTop = `${pad}px`;
+    scroller.style.paddingBottom = `${pad}px`;
+
+    if (recenter) {
+      const targetEl = scroller.querySelector(`[data-history-index="${this.focusedTrackIndex}"]`);
+      if (targetEl) {
+        this._suppressScrollSync = true;
+        const targetTop =
+          targetEl.offsetTop - Math.max(0, Math.floor((scroller.clientHeight - targetEl.offsetHeight) / 2));
+        scroller.scrollTop = targetTop;
+        requestAnimationFrame(() => {
+          this._suppressScrollSync = false;
+        });
+      }
+    }
+  }
+
+  renderHistoryList({ preserveSelection = true } = {}) {
+    const scroller = this.els.gpsHistoryScroller;
+    if (!scroller) return;
+    const tracks = this.getVisibleTracks();
+
+    if (this.els.gpsFsCount) {
+      this.els.gpsFsCount.textContent = `${tracks.length} GPS ${
+        tracks.length === 1 ? 'trasa' : tracks.length <= 4 ? 'trasy' : 'tras'
+      }`;
+    }
+
+    if (tracks.length === 0) {
+      scroller.innerHTML =
+        '<div class="gps-history-empty">V tomto filtru nejsou žádné GPS aktivity.</div>';
+      if (this.els.gpsHistoryCounter) this.els.gpsHistoryCounter.textContent = '0 / 0';
+      if (this.els.gpsHistoryPrevBtn) this.els.gpsHistoryPrevBtn.disabled = true;
+      if (this.els.gpsHistoryNextBtn) this.els.gpsHistoryNextBtn.disabled = true;
+      if (this.focusLayerGroup) this.focusLayerGroup.clearLayers();
+      if (this.els.gpsFocusHud) this.els.gpsFocusHud.hidden = true;
+      return;
+    }
+
+    let nextIdx = 0;
+    if (preserveSelection && this.focusedTrackId) {
+      const found = tracks.findIndex((t) => t.id === this.focusedTrackId);
+      nextIdx = found >= 0 ? found : Math.min(this.focusedTrackIndex, tracks.length - 1);
+    }
+    this.focusedTrackIndex = Math.max(0, nextIdx);
+
+    scroller.innerHTML = tracks
+      .map((track, idx) => {
+        const sp = SPORT_META[track.layer] || SPORT_META.other;
+        const metrics = [];
+        if (track.distanceKm > 0) metrics.push(`${track.distanceKm} km`);
+        if (track.movingMin > 0) metrics.push(`${track.movingMin} min`);
+        if (track.load > 0) metrics.push(`${track.load} TSS`);
+        const isCentered = idx === this.focusedTrackIndex;
+        return `
+          <button
+            type="button"
+            class="gps-history-item${isCentered ? ' is-centered' : ''}"
+            role="option"
+            aria-selected="${String(isCentered)}"
+            data-history-index="${idx}"
+            data-track-id="${escapeHtml(track.id)}"
+          >
+            <div class="gps-hi-top">
+              <span class="gps-hi-player">
+                <i class="map-popup-dot" style="background:${escapeHtml(track.playerColor)}"></i>
+                <strong>${escapeHtml(track.playerName)}</strong>
+              </span>
+              <span class="gps-hi-date">${escapeHtml(formatShortDate(track.date))}</span>
+            </div>
+            <div class="gps-hi-bottom">
+              <span class="gps-hi-title">${escapeHtml(track.name)}</span>
+              <span class="gps-hi-meta" style="color:${sp.color}">${escapeHtml(sp.label)}${
+                metrics.length ? ` · ${escapeHtml(metrics[0])}` : ''
+              }</span>
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    scroller.querySelectorAll('.gps-history-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.historyIndex);
+        if (Number.isFinite(idx)) {
+          this.scrollToHistoryIndex(idx, { smooth: true });
+        }
+      });
+    });
+
+    this.updateHistorySpacers({ recenter: true });
+    this.applyFocusedTrack(this.focusedTrackIndex, { fit: true, immediateFit: true });
+  }
+
+  onHistoryScroll() {
+    if (!this.isFullscreen || !this.historyEnabled || this._suppressScrollSync) return;
+    if (this._scrollRaf) return;
+    this._scrollRaf = requestAnimationFrame(() => {
+      this._scrollRaf = null;
+      const scroller = this.els.gpsHistoryScroller;
+      if (!scroller) return;
+      const items = scroller.querySelectorAll('.gps-history-item');
+      if (items.length === 0) return;
+
+      const centerY = scroller.scrollTop + scroller.clientHeight / 2;
+      let closestIdx = this.focusedTrackIndex;
+      let minDist = Infinity;
+      for (const el of items) {
+        const midY = el.offsetTop + el.offsetHeight / 2;
+        const dist = Math.abs(midY - centerY);
+        if (dist < minDist) {
+          minDist = dist;
+          closestIdx = Number(el.dataset.historyIndex);
+        }
+      }
+      if (Number.isFinite(closestIdx) && closestIdx !== this.focusedTrackIndex) {
+        this.applyFocusedTrack(closestIdx, { fit: true, immediateFit: false });
+      }
+    });
+  }
+
+  stepHistory(delta) {
+    const tracks = this.getVisibleTracks();
+    if (tracks.length === 0) return;
+    const nextIdx = Math.max(0, Math.min(tracks.length - 1, this.focusedTrackIndex + delta));
+    this.scrollToHistoryIndex(nextIdx, { smooth: true });
+  }
+
+  scrollToHistoryIndex(idx, { smooth = true } = {}) {
+    const tracks = this.getVisibleTracks();
+    const scroller = this.els.gpsHistoryScroller;
+    if (tracks.length === 0 || !scroller) return;
+    const clamped = Math.max(0, Math.min(tracks.length - 1, idx));
+    const item = scroller.querySelector(`[data-history-index="${clamped}"]`);
+    if (item) {
+      const targetTop =
+        item.offsetTop - Math.max(0, Math.floor((scroller.clientHeight - item.offsetHeight) / 2));
+      this._suppressScrollSync = true;
+      scroller.scrollTo({ top: targetTop, behavior: smooth ? 'smooth' : 'auto' });
+      setTimeout(() => {
+        this._suppressScrollSync = false;
+      }, smooth ? 320 : 60);
+    }
+    this.applyFocusedTrack(clamped, { fit: true, immediateFit: !smooth });
+  }
+
+  applyFocusedTrack(idx, { fit = true, immediateFit = false } = {}) {
+    const tracks = this.getVisibleTracks();
+    if (!this.map || !this.focusLayerGroup || typeof window.L === 'undefined' || tracks.length === 0) {
+      return;
+    }
+    const clamped = Math.max(0, Math.min(tracks.length - 1, idx));
+    const track = tracks[clamped];
+    this.focusedTrackIndex = clamped;
+    this.focusedTrackId = track.id;
+
+    if (this.els.gpsHistoryScroller) {
+      this.els.gpsHistoryScroller.querySelectorAll('.gps-history-item').forEach((el) => {
+        const active = Number(el.dataset.historyIndex) === clamped;
+        el.classList.toggle('is-centered', active);
+        el.setAttribute('aria-selected', String(active));
+      });
+    }
+    if (this.els.gpsHistoryCounter) {
+      this.els.gpsHistoryCounter.textContent = `${clamped + 1} / ${tracks.length}`;
+    }
+    if (this.els.gpsHistoryPrevBtn) {
+      this.els.gpsHistoryPrevBtn.disabled = clamped <= 0;
+    }
+    if (this.els.gpsHistoryNextBtn) {
+      this.els.gpsHistoryNextBtn.disabled = clamped >= tracks.length - 1;
+    }
+
+    const L = window.L;
+    const sp = SPORT_META[track.layer] || SPORT_META.other;
+    const routeColor = this.renderMode === 'sports' ? sp.color : track.playerColor;
+
+    this.focusLayerGroup.clearLayers();
+    L.polyline(track.points, {
+      color: '#ffffff',
+      weight: 8,
+      opacity: 0.94,
+      lineJoin: 'round',
+      lineCap: 'round',
+      interactive: false,
+    }).addTo(this.focusLayerGroup);
+
+    const activeLine = L.polyline(track.points, {
+      color: routeColor,
+      weight: 4.6,
+      opacity: 1,
+      lineJoin: 'round',
+      lineCap: 'round',
+    });
+    activeLine.bindPopup(() => createTrackPopupHtml(track, track.points), { maxWidth: 260 });
+    activeLine.addTo(this.focusLayerGroup);
+
+    const startPt = track.points[0];
+    const endPt = track.points[track.points.length - 1];
+    if (startPt) {
+      L.circleMarker(startPt, {
+        radius: 6,
+        fillColor: '#16a34a',
+        color: '#ffffff',
+        weight: 2,
+        fillOpacity: 1,
+        interactive: false,
+      }).addTo(this.focusLayerGroup);
+    }
+    if (endPt) {
+      L.circleMarker(endPt, {
+        radius: 6,
+        fillColor: '#dc2626',
+        color: '#ffffff',
+        weight: 2,
+        fillOpacity: 1,
+        interactive: false,
+      }).addTo(this.focusLayerGroup);
+    }
+
+    if (this.els.gpsFocusHud) {
+      const mid = track.points[Math.floor(track.points.length / 2)] || startPt || [50.08, 14.42];
+      const mapyUrl = `https://mapy.com/fnc/v1/showmap?mapset=${
+        track.layer === 'nordic' ? 'winter' : 'outdoor'
+      }&center=${mid[1].toFixed(5)},${mid[0].toFixed(5)}&zoom=14&marker=true`;
+      const metrics = [];
+      if (track.distanceKm > 0) metrics.push(`${track.distanceKm} km`);
+      if (track.movingMin > 0) metrics.push(`${track.movingMin} min`);
+      if (track.load > 0) metrics.push(`${track.load} TSS`);
+
+      this.els.gpsFocusHud.innerHTML = `
+        <div class="gps-hud-top">
+          <span class="map-popup-dot" style="background:${escapeHtml(track.playerColor)}"></span>
+          <strong>${escapeHtml(track.playerName)}</strong>
+          <span class="gps-hud-sport" style="color:${sp.color}">${escapeHtml(sp.label)}</span>
+        </div>
+        <div class="gps-hud-title">${escapeHtml(track.name)}</div>
+        <div class="gps-hud-bottom">
+          <span>${escapeHtml(formatFullDate(track.date))}${
+            metrics.length ? ` · ${escapeHtml(metrics.join(' · '))}` : ''
+          }</span>
+          <a href="${mapyUrl}" target="_blank" rel="noopener noreferrer">Mapy.com →</a>
+        </div>
+      `;
+      this.els.gpsFocusHud.hidden = false;
+    }
+
+    if (fit) {
+      if (this._fitDebounceTimer) clearTimeout(this._fitDebounceTimer);
+      if (immediateFit) {
+        this.fitToTrack(track);
+      } else {
+        this._fitDebounceTimer = setTimeout(() => {
+          this._fitDebounceTimer = null;
+          this.fitToTrack(track);
+        }, 140);
+      }
     }
   }
 

@@ -1015,6 +1015,9 @@
               <button type="button" class="btn btn-ghost btn-sm" id="mapFitBoundsBtn">
                 Vycentrovat
               </button>
+              <button type="button" class="btn btn-ghost btn-sm" id="mapFullscreenBtn" title="Otevřít mapu přes celou obrazovku">
+                ⛶ Celá obrazovka
+              </button>
               <button type="button" class="btn btn-primary btn-sm" id="mapSyncGpsBtn" hidden>
                 Dotáhnout GPS
               </button>
@@ -1025,8 +1028,91 @@
             </div>
           </div>
 
-          <div class="gps-map-stage">
-            <div id="gpsMapCanvas" class="gps-map-canvas" role="region" aria-label="Mapa GPS tras týmu"></div>
+          <div class="gps-map-workspace" id="gpsMapWorkspace">
+            <div class="gps-fs-bar" id="gpsFsBar" hidden>
+              <div class="gps-fs-bar-left">
+                <strong class="gps-fs-title" id="gpsFsTitle">GPS Mapa</strong>
+                <span class="gps-fs-count" id="gpsFsCount">0 GPS tras</span>
+              </div>
+              <div class="gps-fs-bar-right">
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm is-active"
+                  id="mapHistoryToggleBtn"
+                  aria-pressed="true"
+                  title="Zobrazit nebo skrýt historii aktivit"
+                >
+                  Historie: Zap
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" id="mapFsFitBtn">
+                  Vycentrovat
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" id="mapExitFullscreenBtn">
+                  ✕ Zavřít
+                </button>
+              </div>
+            </div>
+
+            <div class="gps-map-body">
+              <div class="gps-map-stage">
+                <div id="gpsMapCanvas" class="gps-map-canvas" role="region" aria-label="Mapa GPS tras týmu"></div>
+                <div class="gps-focus-hud" id="gpsFocusHud" hidden></div>
+              </div>
+
+              <aside class="gps-history-panel" id="gpsHistoryPanel" hidden aria-label="Historie GPS aktivit">
+                <div class="gps-history-head">
+                  <div class="gps-history-head-info">
+                    <strong>Historie GPS aktivit</strong>
+                    <span class="gps-history-counter" id="gpsHistoryCounter">0 / 0</span>
+                  </div>
+                  <div class="gps-history-head-btns">
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm gps-history-nav-btn"
+                      id="gpsHistoryPrevBtn"
+                      title="Novější aktivita (↑)"
+                      aria-label="Novější aktivita"
+                    >
+                      ▲
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm gps-history-nav-btn"
+                      id="gpsHistoryNextBtn"
+                      title="Starší aktivita (↓)"
+                      aria-label="Starší aktivita"
+                    >
+                      ▼
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm gps-history-nav-btn"
+                      id="gpsHistoryCloseBtn"
+                      title="Skrýt historii aktivit"
+                      aria-label="Skrýt historii aktivit"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+
+                <div class="gps-history-wheel-wrap">
+                  <div class="gps-history-fade gps-history-fade-top" aria-hidden="true"></div>
+                  <div class="gps-history-indicator" aria-hidden="true">
+                    <span class="gps-history-arrow gps-history-arrow-left">▶</span>
+                    <span class="gps-history-arrow gps-history-arrow-right">◀</span>
+                  </div>
+                  <div
+                    class="gps-history-scroller"
+                    id="gpsHistoryScroller"
+                    tabindex="0"
+                    role="listbox"
+                    aria-label="Seznam aktivit s GPS"
+                  ></div>
+                  <div class="gps-history-fade gps-history-fade-bottom" aria-hidden="true"></div>
+                </div>
+              </aside>
+            </div>
           </div>
 
           <div class="curve-chips map-player-chips" id="mapPlayerChips" aria-label="Filtrovat hráče na mapě"></div>

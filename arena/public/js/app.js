@@ -266,6 +266,21 @@ const els = {
   mapStatusText: document.getElementById('mapStatusText'),
   mapHeatLegend: document.getElementById('mapHeatLegend'),
   mapFitBoundsBtn: document.getElementById('mapFitBoundsBtn'),
+  mapFullscreenBtn: document.getElementById('mapFullscreenBtn'),
+  gpsMapWorkspace: document.getElementById('gpsMapWorkspace'),
+  gpsFsBar: document.getElementById('gpsFsBar'),
+  gpsFsTitle: document.getElementById('gpsFsTitle'),
+  gpsFsCount: document.getElementById('gpsFsCount'),
+  mapHistoryToggleBtn: document.getElementById('mapHistoryToggleBtn'),
+  mapFsFitBtn: document.getElementById('mapFsFitBtn'),
+  mapExitFullscreenBtn: document.getElementById('mapExitFullscreenBtn'),
+  gpsFocusHud: document.getElementById('gpsFocusHud'),
+  gpsHistoryPanel: document.getElementById('gpsHistoryPanel'),
+  gpsHistoryCounter: document.getElementById('gpsHistoryCounter'),
+  gpsHistoryPrevBtn: document.getElementById('gpsHistoryPrevBtn'),
+  gpsHistoryNextBtn: document.getElementById('gpsHistoryNextBtn'),
+  gpsHistoryCloseBtn: document.getElementById('gpsHistoryCloseBtn'),
+  gpsHistoryScroller: document.getElementById('gpsHistoryScroller'),
   mapSyncGpsBtn: document.getElementById('mapSyncGpsBtn'),
   mapUploadGpxBtn: document.getElementById('mapUploadGpxBtn'),
   mapGpxFileInput: document.getElementById('mapGpxFileInput'),
@@ -494,6 +509,7 @@ async function renderWelcomeSavedRooms() {
 
 function showWelcomeScreen() {
   state.viewMode = 'welcome';
+  if (gpsMapView.isFullscreen) gpsMapView.setFullscreen(false);
   stopReplay();
   closeHeaderMenu();
   closePlayerDrawer();
@@ -2326,6 +2342,9 @@ if (els.headerMenuBtn && els.headerMenuDropdown) {
 
 function switchMainTab(tabName) {
   const valid = ['race', 'stats', 'map', 'decisions', 'plan'].includes(tabName) ? tabName : 'race';
+  if (valid !== 'map' && gpsMapView.isFullscreen) {
+    gpsMapView.setFullscreen(false);
+  }
   state.activeTab = valid;
 
   els.mainNavTabs.forEach((btn) => {
@@ -3113,6 +3132,10 @@ els.playerDrawerBackdrop.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (gpsMapView.isFullscreen) {
+      gpsMapView.setFullscreen(false);
+      return;
+    }
     closeHeaderMenu();
     closeJoinModal();
     closePlayerDrawer();
