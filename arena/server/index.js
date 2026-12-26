@@ -1,7 +1,9 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import {
   buildRaceSnapshot,
   classifySportLayer,
@@ -47,14 +49,82 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
+const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.json', '.webmanifest', '.svg']);
+const MIN_COMPRESS_BYTES = 1024;
+const staticCache = new Map();
+const MAX_STATIC_CACHE_ENTRIES = 64;
+
+function selectEncoding(req) {
+  const accept = String(req?.headers?.['accept-encoding'] || '').toLowerCase();
+  if (/\bbr\b/.test(accept)) return 'br';
+  if (/\bgzip\b/.test(accept)) return 'gzip';
+  return null;
+}
+
+function compressBuffer(buf, encoding) {
+  if (!encoding || buf.length < MIN_COMPRESS_BYTES) return { body: buf, encoding: null };
+  if (encoding === 'br') {
+    return {
+      body: zlib.brotliCompressSync(buf, {
+        params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+      }),
+      encoding: 'br',
+    };
+  }
+  if (encoding === 'gzip') {
+    return {
+      body: zlib.gzipSync(buf, { level: 6 }),
+      encoding: 'gzip',
+    };
+  }
+  return { body: buf, encoding: null };
+}
+
+function computeWeakEtag(buf) {
+  const digest = crypto.createHash('sha1').update(buf).digest('base64url').slice(0, 16);
+  return `W/"${digest}"`;
+}
+
+function etagMatches(ifNoneMatchHeader, etag) {
+  if (!ifNoneMatchHeader || !etag) return false;
+  const cleanTarget = etag.replace(/^W\//, '');
+  return String(ifNoneMatchHeader)
+    .split(',')
+    .some((part) => {
+      const trimmed = part.trim();
+      return trimmed === '*' || trimmed === etag || trimmed.replace(/^W\//, '') === cleanTarget;
+    });
+}
+
 function sendJson(res, status, data, extraHeaders = {}) {
-  const body = JSON.stringify(data);
-  res.writeHead(status, {
+  const req = res._req;
+  const rawBuf = Buffer.from(JSON.stringify(data), 'utf8');
+  const isCacheableGet = req?.method === 'GET' && status === 200;
+
+  const headers = {
     ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
+    'Cache-Control': isCacheableGet ? 'private, no-cache' : 'no-store',
+    Vary: 'Accept-Encoding',
     ...extraHeaders,
-  });
+  };
+
+  if (isCacheableGet) {
+    const etag = computeWeakEtag(rawBuf);
+    headers.ETag = etag;
+    if (etagMatches(req.headers?.['if-none-match'], etag)) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+  }
+
+  const { body, encoding } = compressBuffer(rawBuf, selectEncoding(req));
+  if (encoding) {
+    headers['Content-Encoding'] = encoding;
+  }
+  headers['Content-Length'] = String(body.length);
+  res.writeHead(status, headers);
   res.end(body);
 }
 
@@ -87,6 +157,7 @@ function readJsonBody(req, maxBytes = 10 * 1024 * 1024) {
 }
 
 function serveStaticFile(reqPath, res) {
+  const req = res._req;
   let decodedPath;
   try {
     decodedPath = decodeURIComponent(reqPath === '/' ? '/index.html' : reqPath);
@@ -104,16 +175,83 @@ function serveStaticFile(reqPath, res) {
   }
 
   fs.stat(resolved, (err, stat) => {
-    const fileToServe = !err && stat.isFile() ? resolved : path.join(PUBLIC_DIR, 'index.html');
-    const ext = path.extname(fileToServe).toLowerCase();
-    const base = path.basename(fileToServe).toLowerCase();
-    const noCache = ext === '.html' || ext === '.webmanifest' || base === 'sw.js';
-    res.writeHead(200, {
-      ...SECURITY_HEADERS,
-      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': noCache ? 'no-cache' : 'public, max-age=300',
-    });
-    fs.createReadStream(fileToServe).pipe(res);
+    const useFallback = Boolean(err || !stat.isFile());
+    const fileToServe = useFallback ? path.join(PUBLIC_DIR, 'index.html') : resolved;
+    const sendWithStat = (targetStat) => {
+      const ext = path.extname(fileToServe).toLowerCase();
+      const base = path.basename(fileToServe).toLowerCase();
+      const noCache = ext === '.html' || ext === '.webmanifest' || base === 'sw.js';
+      const etag = `W/"${targetStat.size.toString(36)}-${Math.floor(targetStat.mtimeMs).toString(36)}"`;
+      const cacheControl = noCache ? 'no-cache' : 'public, max-age=3600';
+
+      if (etagMatches(req?.headers?.['if-none-match'], etag)) {
+        res.writeHead(304, {
+          ...SECURITY_HEADERS,
+          ETag: etag,
+          'Cache-Control': cacheControl,
+          Vary: 'Accept-Encoding',
+        });
+        res.end();
+        return;
+      }
+
+      const encoding = COMPRESSIBLE_EXTS.has(ext) ? selectEncoding(req) : null;
+      const cacheKey = `${fileToServe}|${etag}|${encoding || 'raw'}`;
+      const cached = staticCache.get(cacheKey);
+      if (cached) {
+        const headers = {
+          ...SECURITY_HEADERS,
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Cache-Control': cacheControl,
+          ETag: etag,
+          Vary: 'Accept-Encoding',
+          'Content-Length': String(cached.body.length),
+        };
+        if (cached.encoding) headers['Content-Encoding'] = cached.encoding;
+        res.writeHead(200, headers);
+        res.end(cached.body);
+        return;
+      }
+
+      fs.readFile(fileToServe, (readErr, rawBuf) => {
+        if (readErr) {
+          res.writeHead(404, SECURITY_HEADERS);
+          res.end('Not Found');
+          return;
+        }
+        const compressed = compressBuffer(rawBuf, encoding);
+        if (staticCache.size >= MAX_STATIC_CACHE_ENTRIES) {
+          const oldestKey = staticCache.keys().next().value;
+          if (oldestKey) staticCache.delete(oldestKey);
+        }
+        staticCache.set(cacheKey, compressed);
+
+        const headers = {
+          ...SECURITY_HEADERS,
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Cache-Control': cacheControl,
+          ETag: etag,
+          Vary: 'Accept-Encoding',
+          'Content-Length': String(compressed.body.length),
+        };
+        if (compressed.encoding) headers['Content-Encoding'] = compressed.encoding;
+        res.writeHead(200, headers);
+        res.end(compressed.body);
+      });
+    };
+
+    if (useFallback) {
+      fs.stat(fileToServe, (fbErr, fbStat) => {
+        if (fbErr || !fbStat.isFile()) {
+          res.writeHead(404, SECURITY_HEADERS);
+          res.end('Not Found');
+          return;
+        }
+        sendWithStat(fbStat);
+      });
+    } else {
+      sendWithStat(stat);
+    }
   });
 }
 
@@ -164,6 +302,7 @@ export function createArenaServer({
   });
 
   const server = http.createServer(async (req, res) => {
+    res._req = req;
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = url.pathname;
     const method = req.method || 'GET';
@@ -203,7 +342,8 @@ export function createArenaServer({
           res.writeHead(200, {
             ...SECURITY_HEADERS,
             'Content-Type': tileRes.headers.get('content-type') || 'image/png',
-            'Cache-Control': 'public, max-age=86400',
+            'Cache-Control': 'public, max-age=604800, immutable',
+            'Content-Length': String(buf.length),
           });
           res.end(buf);
           return;
@@ -267,6 +407,7 @@ export function createArenaServer({
           name: body.name,
           code: body.code,
           teamApiKey: teamApiKey || null,
+          skipSave: selectedAthletes.length > 0 && Boolean(teamApiKey),
         });
 
         let importedCount = 0;
@@ -289,6 +430,7 @@ export function createArenaServer({
                 wellness: synced.wellness,
                 events: synced.events || [],
                 omittedStravaCount: synced.omittedStravaCount,
+                skipSave: true,
               });
               importedCount += 1;
             } catch (err) {
@@ -299,6 +441,7 @@ export function createArenaServer({
               });
             }
           }
+          store.save({ roomCode: room.code });
         }
 
         await store.flush();
@@ -429,6 +572,7 @@ export function createArenaServer({
                 wellness: synced.wellness,
                 events: synced.events || [],
                 omittedStravaCount: synced.omittedStravaCount,
+                skipSave: true,
               });
               importedCount += 1;
             } catch (err) {
@@ -438,6 +582,9 @@ export function createArenaServer({
                 error: err instanceof Error ? err.message : 'Nepodařilo se načíst.',
               });
             }
+          }
+          if (importedCount > 0) {
+            store.save({ roomCode: room.code });
           }
           await store.flush();
           return sendJson(res, 200, { ok: true, importedCount, importErrors });
@@ -796,7 +943,7 @@ export function createArenaServer({
           });
 
           if (resSync.checkedCount > 0) {
-            store.save();
+            store.save({ roomCode: room.code });
             await store.flush();
           }
 

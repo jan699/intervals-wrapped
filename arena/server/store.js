@@ -65,14 +65,13 @@ export class ArenaStore {
           this.data = remoteData;
           const migrated = this.migrateLegacyTokens();
           this.writeLocal();
-          this.ensureDemoRoom();
+          this.ensureDemoRoom({ skipRemote: true });
           if (migrated) {
             this.save();
             await this.flush();
           }
         } else {
-          this.ensureDemoRoom();
-          await this.flush();
+          this.ensureDemoRoom({ skipRemote: true });
         }
       })();
     }
@@ -131,29 +130,52 @@ export class ArenaStore {
   writeLocal() {
     fs.mkdirSync(this.dataDir, { recursive: true });
     const tmpFile = `${this.dbFile}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(this.data, null, 2), 'utf8');
+    fs.writeFileSync(tmpFile, JSON.stringify(this.data), 'utf8');
     fs.renameSync(tmpFile, this.dbFile);
   }
 
-  save({ skipRemote = false } = {}) {
+  save({ skipRemote = false, roomCode = null, deletedRoomCode = null } = {}) {
     this.writeLocal();
-    if (this.remote && !skipRemote) {
-      const snapshot = JSON.parse(JSON.stringify(this.data));
-      this._saveChain = this._saveChain
-        .catch(() => {})
-        .then(() => this.remote.save(snapshot));
+    if (!this.remote || skipRemote) return;
+
+    if (deletedRoomCode) {
+      if (deletedRoomCode === 'DEMO-POLO') return;
+      if (typeof this.remote.deleteRoom === 'function') {
+        this._saveChain = this._saveChain
+          .catch(() => {})
+          .then(() => this.remote.deleteRoom(deletedRoomCode));
+        return;
+      }
     }
+
+    if (roomCode) {
+      const cleanCode = sanitizeRoomCode(roomCode);
+      const room = this.data.rooms[cleanCode];
+      if (!room || cleanCode === 'DEMO-POLO' || room.isDemo) return;
+      if (typeof this.remote.saveRoom === 'function') {
+        const roomSnapshot = JSON.parse(JSON.stringify(room));
+        this._saveChain = this._saveChain
+          .catch(() => {})
+          .then(() => this.remote.saveRoom(cleanCode, roomSnapshot));
+        return;
+      }
+    }
+
+    const snapshot = JSON.parse(JSON.stringify(this.data));
+    this._saveChain = this._saveChain
+      .catch(() => {})
+      .then(() => this.remote.save(snapshot));
   }
 
   async flush() {
     await this._saveChain;
   }
 
-  ensureDemoRoom({ skipRemote = false } = {}) {
+  ensureDemoRoom({ skipRemote = true } = {}) {
     const existing = this.data.rooms['DEMO-POLO'];
     if (!existing) {
       this.data.rooms['DEMO-POLO'] = createDemoRoom();
-      this.save({ skipRemote });
+      this.save({ skipRemote: true });
       return;
     }
 
@@ -176,7 +198,7 @@ export class ArenaStore {
         p.isDemo && freshById.has(p.id) ? freshById.get(p.id) : p
       );
       existing.decisionAnswers = existing.decisionAnswers || fresh.decisionAnswers;
-      this.save({ skipRemote });
+      this.save({ skipRemote: true });
     }
   }
 
@@ -255,7 +277,7 @@ export class ArenaStore {
     if (room.roomAdminTokenHashes.length > MAX_ADMIN_TOKEN_HASHES) {
       room.roomAdminTokenHashes = room.roomAdminTokenHashes.slice(-MAX_ADMIN_TOKEN_HASHES);
     }
-    this.save();
+    this.save({ roomCode: room.code });
     return newToken;
   }
 
@@ -265,10 +287,10 @@ export class ArenaStore {
     const clean = String(apiKey || '').trim();
     if (!clean) return;
     room.encryptedTeamApiKey = encryptSecret(clean, this.encKey);
-    this.save();
+    this.save({ roomCode: room.code });
   }
 
-  createRoom({ name, code, teamApiKey = null }) {
+  createRoom({ name, code, teamApiKey = null, skipSave = false }) {
     const cleanName = String(name || '').trim().slice(0, 60);
     if (!cleanName) {
       throw new Error('Zadej název týmu nebo místnosti.');
@@ -304,7 +326,9 @@ export class ArenaStore {
       decisionAnswers: {},
     };
     this.data.rooms[finalCode] = room;
-    this.save();
+    if (!skipSave) {
+      this.save({ roomCode: finalCode });
+    }
     return { room, roomAdminToken };
   }
 
@@ -323,7 +347,7 @@ export class ArenaStore {
       throw err;
     }
     delete this.data.rooms[clean];
-    this.save();
+    this.save({ deletedRoomCode: clean });
     return clean;
   }
 
@@ -391,7 +415,9 @@ export class ArenaStore {
         existing.playerTokenHash = hashToken(returnedToken);
       }
 
-      this.save();
+      if (!payload.skipSave) {
+        this.save({ roomCode: room.code });
+      }
       return { player: existing, playerToken: returnedToken };
     }
 
@@ -421,7 +447,9 @@ export class ArenaStore {
     };
 
     room.players.push(player);
-    this.save();
+    if (!payload.skipSave) {
+      this.save({ roomCode: room.code });
+    }
     return { player, playerToken };
   }
 
@@ -481,7 +509,7 @@ export class ArenaStore {
     }
 
     if (addedCount > 0) {
-      this.save();
+      this.save({ roomCode: room.code });
     }
     return { player, addedCount };
   }
@@ -491,7 +519,12 @@ export class ArenaStore {
     return decryptSecret(player.encryptedApiKey, this.encKey);
   }
 
-  updatePlayerSyncData(roomCode, playerId, { activities, wellness, events, omittedStravaCount, athleteId }) {
+  updatePlayerSyncData(
+    roomCode,
+    playerId,
+    { activities, wellness, events, omittedStravaCount, athleteId },
+    { skipSave = false } = {}
+  ) {
     const room = this.getRoom(roomCode);
     if (!room) return null;
     const player = room.players.find((p) => p.id === playerId);
@@ -503,7 +536,9 @@ export class ArenaStore {
     player.omittedStravaCount = omittedStravaCount || 0;
     if (athleteId) player.athleteId = athleteId;
     player.lastSyncedAt = new Date().toISOString();
-    this.save();
+    if (!skipSave) {
+      this.save({ roomCode: room.code });
+    }
     return player;
   }
 
@@ -527,7 +562,7 @@ export class ArenaStore {
     }
 
     target.hidden = Boolean(hidden);
-    this.save();
+    this.save({ roomCode: room.code });
     return target;
   }
 
@@ -564,7 +599,7 @@ export class ArenaStore {
       }
     }
 
-    this.save();
+    this.save({ roomCode: room.code });
     return true;
   }
 
@@ -635,7 +670,7 @@ export class ArenaStore {
       }
     }
 
-    this.save();
+    this.save({ roomCode: room.code });
     return record;
   }
 }
