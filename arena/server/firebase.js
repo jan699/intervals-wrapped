@@ -178,10 +178,14 @@ export class FirebasePersistence {
     return '';
   }
 
-  async buildEndpointUrl() {
+  async buildEndpointUrl(subPath = '', extraParams = []) {
     const authQuery = await this.getAuthQuery();
-    const base = `${this.databaseUrl}/${this.dbPath}.json`;
-    return authQuery ? `${base}?${authQuery}` : base;
+    const cleanSub = String(subPath || '').replace(/^\/+|\/+$/g, '');
+    const fullPath = cleanSub ? `${this.dbPath}/${cleanSub}` : this.dbPath;
+    const base = `${this.databaseUrl}/${fullPath}.json`;
+    const params = [...extraParams];
+    if (authQuery) params.push(authQuery);
+    return params.length > 0 ? `${base}?${params.join('&')}` : base;
   }
 
   async load() {
@@ -202,16 +206,49 @@ export class FirebasePersistence {
   }
 
   async save(data) {
-    const url = await this.buildEndpointUrl();
+    const filteredRooms = {};
+    for (const [code, room] of Object.entries(data?.rooms || {})) {
+      if (code === 'DEMO-POLO' || room?.isDemo) continue;
+      filteredRooms[code] = room;
+    }
+    const url = await this.buildEndpointUrl('', ['print=silent']);
     const res = await fetch(url, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
+      body: JSON.stringify({ rooms: filteredRooms }),
     });
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new Error(`Firebase RTDB save selhal (HTTP ${res.status}): ${text.slice(0, 200)}`);
+    }
+  }
+
+  async saveRoom(roomCode, roomData) {
+    if (!roomCode || roomCode === 'DEMO-POLO' || roomData?.isDemo) return;
+    const url = await this.buildEndpointUrl(`rooms/${encodeURIComponent(roomCode)}`, ['print=silent']);
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(roomData),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Firebase RTDB saveRoom selhal (HTTP ${res.status}): ${text.slice(0, 200)}`);
+    }
+  }
+
+  async deleteRoom(roomCode) {
+    if (!roomCode || roomCode === 'DEMO-POLO') return;
+    const url = await this.buildEndpointUrl(`rooms/${encodeURIComponent(roomCode)}`, ['print=silent']);
+    const res = await fetch(url, {
+      method: 'DELETE',
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Firebase RTDB deleteRoom selhal (HTTP ${res.status}): ${text.slice(0, 200)}`);
     }
   }
 }

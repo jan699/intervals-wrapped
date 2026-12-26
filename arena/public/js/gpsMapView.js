@@ -1217,6 +1217,9 @@ export class GpsMapView {
     this.syncProgress = { done: 0, total: initialTotal, found: 0 };
     this.renderHeaderAndControls();
 
+    let batchIdx = 0;
+    let needsFinalReload = false;
+
     try {
       while (!this.syncAbortRequested && remaining > 0) {
         const res = await this.apiFetch(`/api/rooms/${encodeURIComponent(roomCode)}/map/sync`, {
@@ -1224,6 +1227,7 @@ export class GpsMapView {
           body: JSON.stringify({ period, layer, maxBatch: 32 }),
         });
 
+        batchIdx += 1;
         totalChecked += res.checkedCount || 0;
         totalFound += res.withGpsCount || 0;
         remaining = res.remainingCount || 0;
@@ -1233,9 +1237,17 @@ export class GpsMapView {
           total: Math.max(initialTotal, totalChecked + remaining),
           found: totalFound,
         };
+        this.renderHeaderAndControls();
 
-        // Reload map live after each batch so tracks appear across all players as they download
-        await this.load({ force: true, autoFit: totalChecked <= 32 });
+        // Reload map on first batch, then every 3rd batch when new tracks arrived (saves bandwidth vs reloading every batch)
+        const shouldReloadNow =
+          (res.withGpsCount || 0) > 0 && (batchIdx === 1 || batchIdx % 3 === 0);
+        if (shouldReloadNow) {
+          await this.load({ force: true, autoFit: batchIdx === 1 });
+          needsFinalReload = false;
+        } else if ((res.checkedCount || 0) > 0) {
+          needsFinalReload = true;
+        }
 
         if (res.rateLimited) {
           await new Promise((r) => setTimeout(r, 2000));
@@ -1247,6 +1259,10 @@ export class GpsMapView {
         } else {
           staleLoops = 0;
         }
+      }
+
+      if (needsFinalReload) {
+        await this.load({ force: true, autoFit: totalFound > 0 && batchIdx <= 1 });
       }
 
       if (this.syncAbortRequested) {

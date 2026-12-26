@@ -78,6 +78,7 @@ test('FirebasePersistence survives full server restart with wiped local disk', a
   // Mock Google OAuth2 + Firebase RTDB REST server
   let remoteDb = null;
   let tokenRequests = 0;
+  const roomWrites = [];
 
   const mockFirebaseServer = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
@@ -89,27 +90,55 @@ test('FirebasePersistence survives full server restart with wiped local disk', a
       return;
     }
 
-    if (url.pathname === '/intervals_arena_db.json') {
+    const isRoot = url.pathname === '/intervals_arena_db.json';
+    const roomMatch = /^\/intervals_arena_db\/rooms\/([^/]+)\.json$/.exec(url.pathname);
+    if (isRoot || roomMatch) {
       if (url.searchParams.get('access_token') !== 'mock_google_token_123') {
         res.writeHead(401);
         res.end(JSON.stringify({ error: 'Unauthorized' }));
         return;
       }
 
-      if (req.method === 'GET') {
+      if (isRoot && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(remoteDb));
         return;
       }
 
-      if (req.method === 'PUT') {
+      if (isRoot && req.method === 'PUT') {
+        assert.equal(url.searchParams.get('print'), 'silent');
         const chunks = [];
         req.on('data', (c) => chunks.push(c));
         req.on('end', () => {
           remoteDb = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(remoteDb));
+          res.writeHead(204);
+          res.end();
         });
+        return;
+      }
+
+      if (roomMatch && req.method === 'PUT') {
+        assert.equal(url.searchParams.get('print'), 'silent');
+        const code = decodeURIComponent(roomMatch[1]);
+        const chunks = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          if (!remoteDb || typeof remoteDb !== 'object') remoteDb = { rooms: {} };
+          if (!remoteDb.rooms) remoteDb.rooms = {};
+          remoteDb.rooms[code] = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          roomWrites.push(code);
+          res.writeHead(204);
+          res.end();
+        });
+        return;
+      }
+
+      if (roomMatch && req.method === 'DELETE') {
+        assert.equal(url.searchParams.get('print'), 'silent');
+        const code = decodeURIComponent(roomMatch[1]);
+        if (remoteDb?.rooms) delete remoteDb.rooms[code];
+        res.writeHead(204);
+        res.end();
         return;
       }
     }

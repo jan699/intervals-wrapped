@@ -1,4 +1,4 @@
-const CACHE_NAME = 'intervals-arena-shell-v8';
+const CACHE_NAME = 'intervals-arena-shell-v9';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
