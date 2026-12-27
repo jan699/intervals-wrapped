@@ -2403,9 +2403,41 @@ function renderAdminFollowedList() {
 }
 
 // Event Listeners
+const dropdownCloseTimers = new WeakMap();
+
+function setAnimatedDropdownOpen(menuEl, btnEl, open, { onBeforeOpen } = {}) {
+  if (!menuEl) return;
+  const existingTimer = dropdownCloseTimers.get(menuEl);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    dropdownCloseTimers.delete(menuEl);
+  }
+  if (btnEl) btnEl.setAttribute('aria-expanded', String(Boolean(open)));
+
+  if (open) {
+    menuEl.hidden = false;
+    if (typeof onBeforeOpen === 'function') onBeforeOpen();
+    requestAnimationFrame(() => {
+      menuEl.classList.add('is-open');
+    });
+  } else {
+    menuEl.classList.remove('is-open');
+    const timer = setTimeout(() => {
+      if (!menuEl.classList.contains('is-open')) {
+        menuEl.hidden = true;
+      }
+      dropdownCloseTimers.delete(menuEl);
+    }, 190);
+    dropdownCloseTimers.set(menuEl, timer);
+  }
+}
+
+function isDropdownOpen(menuEl) {
+  return Boolean(menuEl && !menuEl.hidden && menuEl.classList.contains('is-open'));
+}
+
 function closeHeaderMenu() {
-  if (els.headerMenuDropdown) els.headerMenuDropdown.hidden = true;
-  if (els.headerMenuBtn) els.headerMenuBtn.setAttribute('aria-expanded', 'false');
+  setAnimatedDropdownOpen(els.headerMenuDropdown, els.headerMenuBtn, false);
 }
 
 function positionHeaderMenuDropdown() {
@@ -2438,12 +2470,10 @@ function positionHeaderMenuDropdown() {
 if (els.headerMenuBtn && els.headerMenuDropdown) {
   els.headerMenuBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const isOpen = !els.headerMenuDropdown.hidden;
-    els.headerMenuDropdown.hidden = isOpen;
-    els.headerMenuBtn.setAttribute('aria-expanded', String(!isOpen));
-    if (!isOpen) {
-      positionHeaderMenuDropdown();
-    }
+    const open = !isDropdownOpen(els.headerMenuDropdown);
+    setAnimatedDropdownOpen(els.headerMenuDropdown, els.headerMenuBtn, open, {
+      onBeforeOpen: positionHeaderMenuDropdown,
+    });
   });
 
   els.headerMenuDropdown.addEventListener('click', () => {
@@ -2457,7 +2487,7 @@ if (els.headerMenuBtn && els.headerMenuDropdown) {
   });
 
   window.addEventListener('resize', () => {
-    if (els.headerMenuDropdown && !els.headerMenuDropdown.hidden) {
+    if (isDropdownOpen(els.headerMenuDropdown)) {
       positionHeaderMenuDropdown();
     }
   });
@@ -2499,9 +2529,7 @@ els.mainNavTabs.forEach((tab) => {
 });
 
 function setLayerDropdownOpen(open) {
-  if (!els.layerDropdownBtn || !els.layerDropdownMenu) return;
-  els.layerDropdownBtn.setAttribute('aria-expanded', String(Boolean(open)));
-  els.layerDropdownMenu.hidden = !open;
+  setAnimatedDropdownOpen(els.layerDropdownMenu, els.layerDropdownBtn, open);
 }
 
 function switchLayer(targetLayer) {
@@ -2542,17 +2570,17 @@ function switchPeriod(targetPeriod) {
 if (els.layerDropdownBtn && els.layerDropdownMenu) {
   els.layerDropdownBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    setLayerDropdownOpen(els.layerDropdownMenu.hidden);
+    setLayerDropdownOpen(!isDropdownOpen(els.layerDropdownMenu));
   });
 
   document.addEventListener('click', (e) => {
-    if (!els.layerDropdownMenu.hidden && els.layerDropdown && !els.layerDropdown.contains(e.target)) {
+    if (isDropdownOpen(els.layerDropdownMenu) && els.layerDropdown && !els.layerDropdown.contains(e.target)) {
       setLayerDropdownOpen(false);
     }
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !els.layerDropdownMenu.hidden) {
+    if (e.key === 'Escape' && isDropdownOpen(els.layerDropdownMenu)) {
       setLayerDropdownOpen(false);
       els.layerDropdownBtn.focus();
     }
@@ -3349,8 +3377,79 @@ if (themeMediaQuery && typeof themeMediaQuery.addEventListener === 'function') {
   });
 }
 
+function initSlidingIndicators() {
+  const containers = [
+    ...document.querySelectorAll('.segmented'),
+    document.getElementById('mainNav'),
+  ].filter(Boolean);
+
+  for (const container of containers) {
+    if (container.querySelector(':scope > .sliding-pill')) continue;
+    const itemSelector = container.id === 'mainNav' ? '.main-nav-tab' : '.seg-btn';
+
+    const pill = document.createElement('span');
+    pill.className = 'sliding-pill is-instant';
+    pill.setAttribute('aria-hidden', 'true');
+    container.prepend(pill);
+    container.classList.add('has-sliding-pill');
+
+    let wasVisible = false;
+
+    const update = (forceInstant = false) => {
+      const active = container.querySelector(`:scope > ${itemSelector}.is-active`);
+      const visible =
+        Boolean(active) &&
+        container.offsetWidth > 0 &&
+        container.offsetHeight > 0 &&
+        active.offsetWidth > 0 &&
+        active.offsetHeight > 0;
+
+      if (!visible) {
+        wasVisible = false;
+        pill.style.opacity = '0';
+        return;
+      }
+
+      const instant = forceInstant || !wasVisible;
+      if (instant) {
+        pill.classList.add('is-instant');
+      }
+
+      pill.style.width = `${active.offsetWidth}px`;
+      pill.style.height = `${active.offsetHeight}px`;
+      pill.style.transform = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
+      pill.style.opacity = '1';
+
+      if (instant) {
+        // Flush layout so the next active change animates smoothly
+        void pill.offsetWidth;
+        pill.classList.remove('is-instant');
+      }
+      wasVisible = true;
+    };
+
+    const mo = new MutationObserver(() => update(false));
+    mo.observe(container, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => update(true));
+      ro.observe(container);
+    }
+
+    requestAnimationFrame(() => update(true));
+    if (document.fonts && typeof document.fonts.ready?.then === 'function') {
+      document.fonts.ready.then(() => update(true));
+    }
+  }
+}
+
 // Boot
 applyTheme(getInitialTheme());
+initSlidingIndicators();
 initColorPicker();
 if (state.viewMode === 'welcome') {
   showWelcomeScreen();
