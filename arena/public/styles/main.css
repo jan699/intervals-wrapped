@@ -6080,4 +6080,292 @@ html[data-theme='dark'] .welcome-preview-card {
   border: 1px solid var(--border-subtle);
 }
 
+/* ==================== SMOOTH TRANSITIONS & MOTION POLISH ==================== */
+:root {
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Gentle theme switch transition on primary surfaces */
+body,
+.topbar,
+.arena-panel,
+.sidebar-panel,
+.panel-card,
+.welcome-hero,
+.welcome-feature-card,
+.welcome-step-card,
+.welcome-saved-card {
+  transition: background-color 0.22s var(--ease-smooth), border-color 0.22s var(--ease-smooth), color 0.18s var(--ease-smooth);
+}
+
+/* Sliding active pill inside segmented controls & desktop/tablet main nav */
+.segmented.has-sliding-pill,
+.main-nav.has-sliding-pill {
+  position: relative;
+  isolation: isolate;
+}
+
+.sliding-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 7px;
+  background: #111827;
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.18);
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, width;
+  transition:
+    transform 0.28s var(--ease-spring),
+    width 0.28s var(--ease-spring),
+    height 0.28s var(--ease-spring),
+    background-color 0.2s var(--ease-smooth),
+    opacity 0.16s ease;
+}
+
+.main-nav > .sliding-pill {
+  border-radius: 8px;
+}
+
+.sliding-pill.is-instant {
+  transition: none !important;
+}
+
+html[data-theme='dark'] .sliding-pill {
+  background: var(--accent-active);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+}
+
+.segmented.has-sliding-pill > .seg-btn,
+.main-nav.has-sliding-pill > .main-nav-tab {
+  position: relative;
+  z-index: 1;
+  transition: color 0.2s var(--ease-smooth), transform 0.12s ease;
+}
+
+.segmented.has-sliding-pill > .seg-btn.is-active,
+.main-nav.has-sliding-pill > .main-nav-tab.is-active,
+html[data-theme='dark'] .segmented.has-sliding-pill > .seg-btn.is-active,
+html[data-theme='dark'] .main-nav.has-sliding-pill > .main-nav-tab.is-active {
+  background: transparent;
+}
+
+.main-nav.has-sliding-pill > .main-nav-tab.is-active:hover {
+  background: transparent;
+  color: #ffffff;
+}
+
+@media (max-width: 720px) {
+  .main-nav.has-sliding-pill > .sliding-pill {
+    display: none;
+  }
+
+  .main-nav.has-sliding-pill > .main-nav-tab.is-active:hover {
+    color: var(--accent-active);
+  }
+
+  html[data-theme='dark'] .main-nav.has-sliding-pill > .main-nav-tab.is-active:hover {
+    color: #f8fafc;
+  }
+
+  .main-nav-tab::before {
+    transition: transform 0.24s var(--ease-spring), opacity 0.18s ease;
+  }
+}
+
+/* Smooth animated dropdown menus (sport selector & header profile menu) */
+.layer-dropdown-menu,
+.header-menu-dropdown {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.97);
+  transform-origin: top left;
+  pointer-events: none;
+  will-change: opacity, transform;
+  transition:
+    opacity 0.18s var(--ease-spring),
+    transform 0.22s var(--ease-spring);
+}
+
+.header-menu-dropdown {
+  transform-origin: top right;
+}
+
+.layer-dropdown-menu.is-open,
+.header-menu-dropdown.is-open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.menu-caret,
+.layer-caret {
+  transition: transform 0.22s var(--ease-spring);
+}
+
+.header-menu-btn[aria-expanded='true'] .menu-caret {
+  transform: rotate(180deg);
+}
+
+.layer-option-check {
+  transition: opacity 0.16s ease, transform 0.2s var(--ease-spring);
+  transform: scale(0.75);
+}
+
+.layer-option.is-active .layer-option-check {
+  transform: scale(1);
+}
+
+.layer-option,
+.menu-item-btn {
+  transition: background-color 0.14s ease, transform 0.12s ease;
+}
+
+.layer-option:active,
+.menu-item-btn:active {
+  transform: scale(0.985);
+}
+
+/* Tactile micro-interactions on buttons, selects, chips & modal tabs */
+.btn:active:not(:disabled),
+.seg-btn:active,
+.curve-chip:active,
+.choice-btn:active,
+.modal-tab:active,
+.room-pill:active,
+.layer-dropdown-btn:active {
+  transform: scale(0.97);
+}
+
+.metric-select,
+.choice-btn,
+.modal-tab {
+  transition:
+    background-color 0.18s var(--ease-smooth),
+    border-color 0.18s var(--ease-smooth),
+    color 0.18s var(--ease-smooth),
+    box-shadow 0.18s var(--ease-smooth),
+    transform 0.12s ease;
+}
+
+.theme-toggle-btn svg {
+  transition: transform 0.28s var(--ease-spring);
+}
+
+.theme-toggle-btn:hover svg {
+  transform: rotate(-14deg) scale(1.08);
+}
+
+/* Smooth view switching, modals, bottom-sheet drawer & <details> reveals */
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes drawerSlideIn {
+  from {
+    opacity: 0.7;
+    transform: translateX(32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0.75;
+    transform: translateY(42px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes detailsReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.main-view:not([hidden]) {
+  animation: viewFadeIn 0.22s var(--ease-spring) both;
+}
+
+.drawer-backdrop:not([hidden]),
+.modal-backdrop:not([hidden]) {
+  animation: backdropFadeIn 0.18s ease-out both;
+}
+
+.drawer-backdrop:not([hidden]) .player-drawer {
+  animation: drawerSlideIn 0.24s var(--ease-spring) both;
+}
+
+@media (max-width: 720px) {
+  .drawer-backdrop:not([hidden]) .player-drawer {
+    animation: sheetSlideUp 0.26s var(--ease-spring) both;
+  }
+}
+
+.modal-backdrop:not([hidden]) .modal {
+  animation: modalPopIn 0.22s var(--ease-spring) both;
+}
+
+.decision-card[open] > .decision-body,
+.decisions-more[open] > .decisions-more-list,
+.decision-mini-guide[open] > .decision-guide-steps,
+.answer-collapsible[open] > .decision-answer-reason {
+  animation: detailsReveal 0.2s var(--ease-spring) both;
+}
+
+.decision-chevron {
+  transition: transform 0.22s var(--ease-spring);
+}
+
+/* Accessibility: respect reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+
 
