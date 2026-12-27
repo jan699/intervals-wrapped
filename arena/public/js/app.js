@@ -211,7 +211,7 @@ function getKnownRoomCodes() {
     const clean = String(raw || '')
       .toUpperCase()
       .replace(/[^A-Z0-9-]/g, '')
-      .slice(0, 18);
+      .slice(0, 24);
     if (clean && clean !== 'DEMO-POLO') codes.add(clean);
   };
   try {
@@ -238,18 +238,18 @@ function getKnownRoomCodes() {
     // ignore
   }
   addCode(state.roomCode);
-  return [...codes].slice(0, 30);
+  return [...codes].slice(0, 10);
 }
 
 function rememberKnownRoom(code) {
   const clean = String(code || '')
     .toUpperCase()
     .replace(/[^A-Z0-9-]/g, '')
-    .slice(0, 18);
+    .slice(0, 24);
   if (!clean || clean === 'DEMO-POLO') return;
   try {
     const existing = JSON.parse(localStorage.getItem('arena_known_rooms') || '[]');
-    const next = [clean, ...(Array.isArray(existing) ? existing : []).filter((c) => c !== clean)].slice(0, 30);
+    const next = [clean, ...(Array.isArray(existing) ? existing : []).filter((c) => c !== clean)].slice(0, 10);
     localStorage.setItem('arena_known_rooms', JSON.stringify(next));
   } catch {
     // ignore
@@ -260,7 +260,7 @@ function forgetKnownRoom(code) {
   const clean = String(code || '')
     .toUpperCase()
     .replace(/[^A-Z0-9-]/g, '')
-    .slice(0, 18);
+    .slice(0, 24);
   if (!clean) return;
   try {
     const existing = JSON.parse(localStorage.getItem('arena_known_rooms') || '[]');

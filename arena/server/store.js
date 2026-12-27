@@ -14,6 +14,8 @@ import {
 const MAX_ROOMS = 200;
 const MAX_PLAYERS_PER_ROOM = 60;
 const MAX_ADMIN_TOKEN_HASHES = 10;
+const MAX_ACTIVITIES_PER_PLAYER = 2000;
+const MAX_DB_BYTES = 50 * 1024 * 1024;
 
 const COLOR_PALETTE = [
   '#0EA5E9',
@@ -28,18 +30,26 @@ const COLOR_PALETTE = [
   '#FB7185',
 ];
 
-function sanitizeRoomCode(raw) {
+export function sanitizeRoomCode(raw) {
   return String(raw || '')
     .toUpperCase()
     .replace(/[^A-Z0-9-]/g, '')
-    .slice(0, 18);
+    .slice(0, 24);
 }
 
-function generateRoomCode() {
+export function generateRoomCode() {
   const prefixes = ['POLO', 'KAJAK', 'VODA', 'SPRINT', 'TYM', 'ARENA'];
   const prefix = prefixes[crypto.randomInt(prefixes.length)];
-  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  const suffix = crypto.randomBytes(6).toString('hex').toUpperCase();
   return `${prefix}-${suffix}`;
+}
+
+function capActivities(list) {
+  if (!Array.isArray(list)) return [];
+  if (list.length <= MAX_ACTIVITIES_PER_PLAYER) return list;
+  return [...list]
+    .sort((a, b) => String(b?.date || '').localeCompare(String(a?.date || '')))
+    .slice(0, MAX_ACTIVITIES_PER_PLAYER);
 }
 
 export class ArenaStore {
@@ -129,8 +139,14 @@ export class ArenaStore {
 
   writeLocal() {
     fs.mkdirSync(this.dataDir, { recursive: true });
+    const serialized = JSON.stringify(this.data);
+    if (Buffer.byteLength(serialized, 'utf8') > MAX_DB_BYTES) {
+      const err = new Error('Databáze serveru dosáhla maximální povolené velikosti úložiště.');
+      err.statusCode = 413;
+      throw err;
+    }
     const tmpFile = `${this.dbFile}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(this.data), 'utf8');
+    fs.writeFileSync(tmpFile, serialized, 'utf8');
     fs.renameSync(tmpFile, this.dbFile);
   }
 
@@ -398,7 +414,7 @@ export class ArenaStore {
       if (encryptedApiKey) existing.encryptedApiKey = encryptedApiKey;
       if (payload.athleteId) existing.athleteId = payload.athleteId;
       existing.activities = payload.activities
-        ? this.mergeActivitiesPreservingGps(existing.activities, payload.activities)
+        ? capActivities(this.mergeActivitiesPreservingGps(existing.activities, payload.activities))
         : existing.activities;
       existing.wellness = payload.wellness || existing.wellness;
       existing.events = payload.events || existing.events || [];
@@ -441,7 +457,7 @@ export class ArenaStore {
       joinedAt: new Date().toISOString(),
       lastSyncedAt: new Date().toISOString(),
       omittedStravaCount: payload.omittedStravaCount || 0,
-      activities: payload.activities || [],
+      activities: capActivities(payload.activities || []),
       wellness: payload.wellness || [],
       events: payload.events || [],
     };
@@ -482,7 +498,7 @@ export class ArenaStore {
         merged.push(gpxAct);
       }
     }
-    return merged;
+    return capActivities(merged);
   }
 
   appendPlayerGpxActivities(roomCode, playerId, gpxActivities = []) {
@@ -509,6 +525,7 @@ export class ArenaStore {
     }
 
     if (addedCount > 0) {
+      player.activities = capActivities(player.activities);
       this.save({ roomCode: room.code });
     }
     return { player, addedCount };

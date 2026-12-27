@@ -11,6 +11,7 @@ import {
   METRICS,
   SPORT_LAYERS,
 } from './analytics.js';
+import { timingSafeEqualStr } from './crypto.js';
 import { createFirebasePersistenceFromEnv } from './firebase.js';
 import { parseGpxXml } from './gpx.js';
 import {
@@ -128,20 +129,30 @@ function sendJson(res, status, data, extraHeaders = {}) {
   res.end(body);
 }
 
-function readJsonBody(req, maxBytes = 10 * 1024 * 1024) {
+function readJsonBody(req, maxBytes = 256 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let rejected = false;
     const chunks = [];
     req.on('data', (chunk) => {
+      if (rejected) return;
       size += chunk.length;
       if (size > maxBytes) {
-        reject(new Error('Požadavek je příliš velký (max 10 MB).'));
-        req.destroy();
+        rejected = true;
+        const limitLabel =
+          maxBytes >= 1024 * 1024
+            ? `${Math.round((maxBytes / (1024 * 1024)) * 10) / 10} MB`
+            : `${Math.round(maxBytes / 1024)} KB`;
+        const err = new Error(`Požadavek je příliš velký (max ${limitLabel}).`);
+        err.statusCode = 413;
+        reject(err);
+        req.resume();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (rejected) return;
       if (chunks.length === 0) {
         resolve({});
         return;
@@ -152,7 +163,9 @@ function readJsonBody(req, maxBytes = 10 * 1024 * 1024) {
         reject(new Error('Neplatný JSON v těle požadavku.'));
       }
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (!rejected) reject(err);
+    });
   });
 }
 
@@ -273,6 +286,7 @@ export function createArenaServer({
 
   const limiters = {
     adminVerify: createRateLimiter(rateLimits.adminVerify || { windowMs: 5 * 60_000, max: 10 }),
+    roomLookup: createRateLimiter(rateLimits.roomLookup || { windowMs: 5 * 60_000, max: 30 }),
     createRoom: createRateLimiter(rateLimits.createRoom || { windowMs: 15 * 60_000, max: 10 }),
     heavySync: createRateLimiter(rateLimits.heavySync || { windowMs: 5 * 60_000, max: 40 }),
     mapTiles: createRateLimiter(rateLimits.mapTiles || { windowMs: 60_000, max: 300 }),
@@ -386,12 +400,13 @@ export function createArenaServer({
       // List rooms (only demo room by default, plus private rooms explicitly requested via ?codes=...)
       if (method === 'GET' && pathname === '/api/rooms') {
         const rawCodes = url.searchParams.get('codes') || '';
+        if (rawCodes && enforceRateLimit('roomLookup', req, res)) return;
         const allowedCodes = rawCodes
           ? rawCodes
               .split(',')
               .map((c) => c.trim())
               .filter(Boolean)
-              .slice(0, 30)
+              .slice(0, 10)
           : null;
         return sendJson(res, 200, { rooms: store.listRooms({ allowedCodes }) });
       }
@@ -400,6 +415,17 @@ export function createArenaServer({
       if (method === 'POST' && pathname === '/api/rooms') {
         if (enforceRateLimit('createRoom', req, res)) return;
         const body = await readJsonBody(req);
+        const requiredCreateSecret = String(process.env.ROOM_CREATE_SECRET || '').trim();
+        if (requiredCreateSecret) {
+          const suppliedSecret = String(
+            req.headers['x-room-create-secret'] || body.roomCreateSecret || ''
+          ).trim();
+          if (!suppliedSecret || !timingSafeEqualStr(suppliedSecret, requiredCreateSecret)) {
+            return sendJson(res, 403, {
+              error: 'Zakládání nových místností vyžaduje platný klíč (ROOM_CREATE_SECRET).',
+            });
+          }
+        }
         const teamApiKey = String(body.teamApiKey || process.env.INTERVALS_TEAM_API_KEY || '').trim();
         const selectedAthletes = Array.isArray(body.selectedAthletes) ? body.selectedAthletes : [];
 
@@ -612,7 +638,7 @@ export function createArenaServer({
             return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
           }
 
-          const body = await readJsonBody(req);
+          const body = await readJsonBody(req, 2 * 1024 * 1024);
           const mode = body.mode === 'csv' ? 'csv' : 'api';
 
           if (mode === 'csv') {
@@ -985,7 +1011,7 @@ export function createArenaServer({
             });
           }
 
-          const body = await readJsonBody(req);
+          const body = await readJsonBody(req, 5 * 1024 * 1024);
           const files = Array.isArray(body.files) ? body.files : [];
           if (files.length === 0) {
             return sendJson(res, 400, { error: 'Vyber alespoň jeden .gpx soubor.' });
@@ -1080,8 +1106,9 @@ export function createArenaServer({
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const port = Number(process.env.PORT || 4200);
+  const host = String(process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
   const { server, store } = createArenaServer();
-  server.listen(port, '0.0.0.0', () => {
-    console.log(`Intervals Arena běží na http://localhost:${port} (úložiště: ${store.storageMode})`);
+  server.listen(port, host, () => {
+    console.log(`Intervals Arena běží na http://${host === '0.0.0.0' ? 'localhost' : host}:${port} (úložiště: ${store.storageMode})`);
   });
 }

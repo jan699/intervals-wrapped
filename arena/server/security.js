@@ -20,15 +20,36 @@ export const SECURITY_HEADERS = {
   ].join('; '),
 };
 
-export function getClientIp(req) {
-  const fwd = req?.headers?.['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.trim()) {
-    return fwd.split(',')[0].trim();
+const LOOPBACK_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+function isTrustedProxyIp(remoteAddr, trustedProxies) {
+  if (!remoteAddr) return false;
+  if (LOOPBACK_IPS.has(remoteAddr)) return true;
+  const rawList =
+    trustedProxies !== undefined ? trustedProxies : process.env.TRUSTED_PROXY_IPS || '';
+  const list = Array.isArray(rawList)
+    ? rawList
+    : String(rawList)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+  return list.includes(remoteAddr);
+}
+
+export function getClientIp(req, { trustedProxies } = {}) {
+  const remoteAddr = String(req?.socket?.remoteAddress || '').trim();
+  if (isTrustedProxyIp(remoteAddr, trustedProxies)) {
+    const fwd = req?.headers?.['x-forwarded-for'];
+    const raw = Array.isArray(fwd) ? fwd.join(',') : typeof fwd === 'string' ? fwd : '';
+    const parts = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length > 0) {
+      return parts[parts.length - 1];
+    }
   }
-  if (Array.isArray(fwd) && fwd.length > 0 && String(fwd[0]).trim()) {
-    return String(fwd[0]).split(',')[0].trim();
-  }
-  return req?.socket?.remoteAddress || 'unknown';
+  return remoteAddr || 'unknown';
 }
 
 export function createRateLimiter({ windowMs = 60_000, max = 60 } = {}) {
