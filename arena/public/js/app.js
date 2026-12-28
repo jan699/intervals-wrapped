@@ -271,16 +271,53 @@ function forgetKnownRoom(code) {
   }
 }
 
-async function apiFetch(url, options = {}) {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `Chyba serveru (HTTP ${res.status}).`);
+const PLAYER_BATCH_SIZE = 4;
+
+function chunkArray(items, size) {
+  const chunks = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
   }
-  return data;
+  return chunks;
+}
+
+function isNetworkFetchError(err) {
+  return (
+    err instanceof TypeError ||
+    /failed to fetch|load failed|networkerror|network request failed/i.test(String(err?.message || ''))
+  );
+}
+
+async function apiFetch(url, options = {}) {
+  const { retryOnNetworkError = false, ...fetchOpts } = options;
+  const method = String(fetchOpts.method || 'GET').toUpperCase();
+  const canRetry = retryOnNetworkError || method === 'GET';
+  const maxAttempts = canRetry ? 2 : 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json', ...(fetchOpts.headers || {}) },
+        ...fetchOpts,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Chyba serveru (HTTP ${res.status}).`);
+      }
+      return data;
+    } catch (err) {
+      if (isNetworkFetchError(err)) {
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 700));
+          continue;
+        }
+        throw new Error(
+          'Spojení se serverem bylo přerušeno nebo vypršel časový limit (Failed to fetch). Zkus to prosím znovu.'
+        );
+      }
+      throw err;
+    }
+  }
 }
 
 // DOM Elements
@@ -663,6 +700,72 @@ async function loadRaceSnapshot({ keepFrame = false } = {}) {
   }
 }
 
+async function syncRoomInBatches(code, { onProgress } = {}) {
+  const players = Array.isArray(state.snapshot?.standings) ? state.snapshot.standings : [];
+  const syncableIds =
+    state.snapshot?.room?.code === code
+      ? players
+          .filter((p) => !p.isDemo && (p.source === 'api' || p.source === 'followed'))
+          .map((p) => p.id)
+      : [];
+
+  if (syncableIds.length <= PLAYER_BATCH_SIZE) {
+    return apiFetch(`/api/rooms/${encodeURIComponent(code)}/sync`, {
+      method: 'POST',
+      retryOnNetworkError: true,
+    });
+  }
+
+  const chunks = chunkArray(syncableIds, PLAYER_BATCH_SIZE);
+  const aggregate = {
+    syncedCount: 0,
+    totalActivities: 0,
+    totalEvents: 0,
+    totalDecisions: 0,
+    gpsTracksFetched: 0,
+    failedBatches: 0,
+    results: [],
+  };
+  let processed = 0;
+
+  for (let i = 0; i < chunks.length; i += 1) {
+    const batchIds = chunks[i];
+    const isLast = i === chunks.length - 1;
+    if (typeof onProgress === 'function') {
+      onProgress(processed, syncableIds.length);
+    }
+    try {
+      const res = await apiFetch(`/api/rooms/${encodeURIComponent(code)}/sync`, {
+        method: 'POST',
+        retryOnNetworkError: true,
+        body: JSON.stringify({
+          playerIds: batchIds,
+          skipGpsPrefetch: !isLast,
+        }),
+      });
+      aggregate.syncedCount += res.syncedCount || 0;
+      aggregate.totalActivities += res.totalActivities || 0;
+      aggregate.totalEvents += res.totalEvents || 0;
+      aggregate.totalDecisions += res.totalDecisions || 0;
+      aggregate.gpsTracksFetched += res.gpsTracksFetched || 0;
+      if (Array.isArray(res.results)) {
+        aggregate.results.push(...res.results);
+      }
+    } catch {
+      aggregate.failedBatches += 1;
+    }
+    processed += batchIds.length;
+  }
+
+  if (typeof onProgress === 'function') {
+    onProgress(syncableIds.length, syncableIds.length);
+  }
+  if (aggregate.syncedCount === 0 && aggregate.failedBatches === chunks.length) {
+    throw new Error('Synchronizace selhala – zkontroluj připojení k serveru a zkus to znovu.');
+  }
+  return aggregate;
+}
+
 async function maybeAutoSyncRoom() {
   const snap = state.snapshot;
   if (!snap || snap.room.isDemo || !snap.room.hasSyncablePlayers) return;
@@ -682,7 +785,13 @@ async function maybeAutoSyncRoom() {
   if (els.lastSyncedLabel) els.lastSyncedLabel.textContent = 'Aktualizuji…';
 
   try {
-    const res = await apiFetch(`/api/rooms/${encodeURIComponent(code)}/sync`, { method: 'POST' });
+    const res = await syncRoomInBatches(code, {
+      onProgress: (done, total) => {
+        if (els.lastSyncedLabel && state.roomCode === code) {
+          els.lastSyncedLabel.textContent = `Aktualizuji ${done}/${total}…`;
+        }
+      },
+    });
     if (res.syncedCount > 0 && state.roomCode === code) {
       await loadRaceSnapshot({ keepFrame: true });
     }
@@ -2656,16 +2765,24 @@ els.timelineSlider.addEventListener('input', () => {
 });
 
 els.syncRoomBtn.addEventListener('click', async () => {
+  const code = state.roomCode;
   els.syncRoomBtn.disabled = true;
   els.syncDot.classList.add('is-syncing');
+  if (els.lastSyncedLabel) els.lastSyncedLabel.textContent = 'Synchronizuji…';
   try {
-    const res = await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/sync`, {
-      method: 'POST',
+    const res = await syncRoomInBatches(code, {
+      onProgress: (done, total) => {
+        if (els.lastSyncedLabel && state.roomCode === code) {
+          els.lastSyncedLabel.textContent = `Synchronizuji ${done}/${total}…`;
+        }
+      },
     });
     await loadRaceSnapshot({ keepFrame: false });
     if (res.syncedCount > 0) {
+      const warnSuffix =
+        res.failedBatches > 0 ? ' (část dávek se nepodařila, zkus sync znovu)' : '';
       showToast(
-        `Synchronizováno (${res.syncedCount} účtů): ${res.totalActivities ?? 0} tréninků, ${res.totalEvents ?? 0} plánů, ${res.totalDecisions ?? 0} Rozhodování.`
+        `Synchronizováno (${res.syncedCount} účtů): ${res.totalActivities ?? 0} tréninků, ${res.totalEvents ?? 0} plánů, ${res.totalDecisions ?? 0} Rozhodování.${warnSuffix}`
       );
     } else {
       showToast('V místnosti zatím nejsou žádní hráči připojení přes API (pouze demo / CSV).');
@@ -2675,6 +2792,7 @@ els.syncRoomBtn.addEventListener('click', async () => {
   } finally {
     els.syncRoomBtn.disabled = false;
     els.syncDot.classList.remove('is-syncing');
+    if (state.snapshot) renderHeaderAndTotals();
   }
 });
 
@@ -2896,11 +3014,15 @@ els.createRoomForm.addEventListener('submit', async (e) => {
       });
     });
 
+  const totalSelected = selectedAthletes.length;
+  const firstBatch = selectedAthletes.slice(0, PLAYER_BATCH_SIZE);
+  const remainingBatches = chunkArray(selectedAthletes.slice(PLAYER_BATCH_SIZE), PLAYER_BATCH_SIZE);
+
   if (els.createRoomBtn) {
     els.createRoomBtn.disabled = true;
     els.createRoomBtn.textContent =
-      selectedAthletes.length > 0
-        ? `Vytvářím a stahuji ${selectedAthletes.length} hráčů…`
+      totalSelected > 0
+        ? `Vytvářím a stahuji ${Math.min(firstBatch.length, totalSelected)} / ${totalSelected} hráčů…`
         : 'Vytvářím…';
   }
 
@@ -2911,13 +3033,39 @@ els.createRoomForm.addEventListener('submit', async (e) => {
         name: els.newRoomName.value.trim(),
         code: els.newRoomCode.value.trim(),
         teamApiKey: els.newRoomTeamApiKey?.value.trim() || '',
-        selectedAthletes,
+        selectedAthletes: firstBatch,
       }),
     });
     rememberKnownRoom(res.room.code);
     if (res.roomAdminToken) {
       saveRoomAdminToken(res.room.code, res.roomAdminToken);
     }
+
+    let importedCount = res.importedCount || 0;
+    let failedBatches = 0;
+    let processed = firstBatch.length;
+
+    for (const batch of remainingBatches) {
+      if (els.createRoomBtn) {
+        els.createRoomBtn.textContent = `Stahuji hráče ${processed} / ${totalSelected}…`;
+      }
+      try {
+        const batchRes = await apiFetch(
+          `/api/rooms/${encodeURIComponent(res.room.code)}/admin/players`,
+          {
+            method: 'POST',
+            retryOnNetworkError: true,
+            headers: res.roomAdminToken ? { 'x-room-admin-token': res.roomAdminToken } : {},
+            body: JSON.stringify({ selectedAthletes: batch }),
+          }
+        );
+        importedCount += batchRes.importedCount || 0;
+      } catch {
+        failedBatches += 1;
+      }
+      processed += batch.length;
+    }
+
     els.newRoomName.value = '';
     els.newRoomCode.value = '';
     if (els.newRoomTeamApiKey) els.newRoomTeamApiKey.value = '';
@@ -2926,8 +3074,10 @@ els.createRoomForm.addEventListener('submit', async (e) => {
     els.roomModalBackdrop.hidden = true;
     await enterRoom(res.room.code);
     const importInfo =
-      res.importedCount > 0 ? ` Načteno ${res.importedCount} sledovaných hráčů.` : '';
-    showToast(`Místnost ${res.room.code} vytvořena! Máš status Správce (👑).${importInfo}`);
+      importedCount > 0 ? ` Načteno ${importedCount}/${totalSelected} sledovaných hráčů.` : '';
+    const warnInfo =
+      failedBatches > 0 ? ' Zbytek můžeš kdykoli přidat přes Správce → Přidat hráče.' : '';
+    showToast(`Místnost ${res.room.code} vytvořena! Máš status Správce (👑).${importInfo}${warnInfo}`);
   } catch (err) {
     els.roomError.textContent = err.message;
     els.roomError.hidden = false;
@@ -3070,18 +3220,39 @@ if (els.adminAddSelectedBtn) {
     }
 
     const adminToken = getRoomAdminToken(state.roomCode);
+    const batches = chunkArray(selectedAthletes, PLAYER_BATCH_SIZE);
     els.adminAddSelectedBtn.disabled = true;
-    els.adminAddSelectedBtn.textContent = `Přidávám (${selectedAthletes.length})…`;
+    els.adminAddSelectedBtn.textContent = `Přidávám 0 / ${selectedAthletes.length}…`;
     try {
-      const res = await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/admin/players`, {
-        method: 'POST',
-        headers: adminToken ? { 'x-room-admin-token': adminToken } : {},
-        body: JSON.stringify({ selectedAthletes }),
-      });
+      let importedCount = 0;
+      let failedBatches = 0;
+      let processed = 0;
+
+      for (const batch of batches) {
+        els.adminAddSelectedBtn.textContent = `Přidávám ${processed} / ${selectedAthletes.length}…`;
+        try {
+          const res = await apiFetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/admin/players`, {
+            method: 'POST',
+            retryOnNetworkError: true,
+            headers: adminToken ? { 'x-room-admin-token': adminToken } : {},
+            body: JSON.stringify({ selectedAthletes: batch }),
+          });
+          importedCount += res.importedCount || 0;
+        } catch {
+          failedBatches += 1;
+        }
+        processed += batch.length;
+      }
+
+      if (importedCount === 0 && failedBatches === batches.length) {
+        throw new Error('Nepodařilo se přidat vybrané hráče – zkus to prosím znovu.');
+      }
+
       await loadRaceSnapshot({ keepFrame: true });
       renderAdminPlayersList();
       if (els.adminFollowedWrap) els.adminFollowedWrap.hidden = true;
-      showToast(`Přidáno ${res.importedCount} hráčů do místnosti.`);
+      const warn = failedBatches > 0 ? ' (část dávek selhala, zbytek zkus přidat znovu)' : '';
+      showToast(`Přidáno ${importedCount} z ${selectedAthletes.length} hráčů do místnosti.${warn}`);
     } catch (err) {
       if (els.adminPanelError) {
         els.adminPanelError.textContent = err.message;

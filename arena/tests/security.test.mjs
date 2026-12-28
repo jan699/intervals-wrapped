@@ -284,6 +284,20 @@ test('getClientIp ignores spoofed X-Forwarded-For from non-loopback and reads ri
     headers: { 'x-forwarded-for': '9.9.9.9, 198.51.100.77' },
   };
   assert.equal(getClientIp(customProxyReq, { trustedProxies: ['10.0.0.2'] }), '198.51.100.77');
+
+  // On Render (RENDER=true), internal private proxy IPs (e.g. 10.x / 100.64.x) are trusted (rightmost XFF)
+  const prevRender = process.env.RENDER;
+  process.env.RENDER = 'true';
+  try {
+    const renderProxyReq = {
+      socket: { remoteAddress: '::ffff:10.204.0.15' },
+      headers: { 'x-forwarded-for': '1.2.3.4, 203.0.113.88' },
+    };
+    assert.equal(getClientIp(renderProxyReq), '203.0.113.88');
+  } finally {
+    if (prevRender === undefined) delete process.env.RENDER;
+    else process.env.RENDER = prevRender;
+  }
 });
 
 test('oversized JSON bodies > 256 KB are rejected with 413 on standard routes, CSV join up to 2 MB succeeds, and ROOM_CREATE_SECRET gates creation', async () => {

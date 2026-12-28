@@ -22,9 +22,21 @@ export const SECURITY_HEADERS = {
 
 const LOOPBACK_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
+function isPrivateProxyIp(remoteAddr) {
+  const clean = String(remoteAddr || '').replace(/^::ffff:/i, '');
+  if (/^10\./.test(clean)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(clean)) return true; // CGNAT (Render proxy)
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(clean)) return true;
+  if (/^192\.168\./.test(clean)) return true;
+  return false;
+}
+
 function isTrustedProxyIp(remoteAddr, trustedProxies) {
   if (!remoteAddr) return false;
   if (LOOPBACK_IPS.has(remoteAddr)) return true;
+  if (trustedProxies === undefined && process.env.RENDER === 'true' && isPrivateProxyIp(remoteAddr)) {
+    return true;
+  }
   const rawList =
     trustedProxies !== undefined ? trustedProxies : process.env.TRUSTED_PROXY_IPS || '';
   const list = Array.isArray(rawList)
