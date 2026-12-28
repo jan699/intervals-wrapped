@@ -169,6 +169,22 @@ function readJsonBody(req, maxBytes = 256 * 1024) {
   });
 }
 
+async function mapWithConcurrency(items, concurrency, fn) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      results[current] = await fn(items[current], current);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 function serveStaticFile(reqPath, res) {
   const req = res._req;
   let decodedPath;
@@ -439,33 +455,51 @@ export function createArenaServer({
         let importedCount = 0;
         const importErrors = [];
         if (selectedAthletes.length > 0 && teamApiKey) {
-          for (const item of selectedAthletes) {
-            const athleteId = String(item?.athleteId || item?.id || '').trim();
-            if (!athleteId) continue;
+          const validItems = selectedAthletes
+            .map((item) => ({
+              item,
+              athleteId: String(item?.athleteId || item?.id || '').trim(),
+            }))
+            .filter((entry) => Boolean(entry.athleteId));
+
+          const fetched = await mapWithConcurrency(validItems, 4, async ({ item, athleteId }) => {
             try {
               const synced = await syncFn({ athleteId, apiKey: teamApiKey });
-              const displayName =
-                String(item?.name || '').replace(/\s*\(já\)\s*$/i, '').trim() ||
-                synced.profileName ||
-                athleteId;
-              store.upsertPlayer(room.code, {
-                name: displayName,
-                athleteId: synced.athleteId,
-                source: 'followed',
-                activities: synced.activities,
-                wellness: synced.wellness,
-                events: synced.events || [],
-                omittedStravaCount: synced.omittedStravaCount,
-                skipSave: true,
-              });
-              importedCount += 1;
+              return { ok: true, item, athleteId, synced };
             } catch (err) {
-              importErrors.push({
+              return {
+                ok: false,
+                item,
                 athleteId,
-                name: item?.name || athleteId,
                 error: err instanceof Error ? err.message : 'Nepodařilo se načíst.',
-              });
+              };
             }
+          });
+
+          for (const entry of fetched) {
+            if (!entry.ok) {
+              importErrors.push({
+                athleteId: entry.athleteId,
+                name: entry.item?.name || entry.athleteId,
+                error: entry.error,
+              });
+              continue;
+            }
+            const displayName =
+              String(entry.item?.name || '').replace(/\s*\(já\)\s*$/i, '').trim() ||
+              entry.synced.profileName ||
+              entry.athleteId;
+            store.upsertPlayer(room.code, {
+              name: displayName,
+              athleteId: entry.synced.athleteId,
+              source: 'followed',
+              activities: entry.synced.activities,
+              wellness: entry.synced.wellness,
+              events: entry.synced.events || [],
+              omittedStravaCount: entry.synced.omittedStravaCount,
+              skipSave: true,
+            });
+            importedCount += 1;
           }
           store.save({ roomCode: room.code });
         }
@@ -581,33 +615,51 @@ export function createArenaServer({
 
           let importedCount = 0;
           const importErrors = [];
-          for (const item of selectedAthletes) {
-            const athleteId = String(item?.athleteId || item?.id || '').trim();
-            if (!athleteId) continue;
+          const validItems = selectedAthletes
+            .map((item) => ({
+              item,
+              athleteId: String(item?.athleteId || item?.id || '').trim(),
+            }))
+            .filter((entry) => Boolean(entry.athleteId));
+
+          const fetched = await mapWithConcurrency(validItems, 4, async ({ item, athleteId }) => {
             try {
               const synced = await syncFn({ athleteId, apiKey });
-              const displayName =
-                String(item?.name || '').replace(/\s*\(já\)\s*$/i, '').trim() ||
-                synced.profileName ||
-                athleteId;
-              store.upsertPlayer(room.code, {
-                name: displayName,
-                athleteId: synced.athleteId,
-                source: 'followed',
-                activities: synced.activities,
-                wellness: synced.wellness,
-                events: synced.events || [],
-                omittedStravaCount: synced.omittedStravaCount,
-                skipSave: true,
-              });
-              importedCount += 1;
+              return { ok: true, item, athleteId, synced };
             } catch (err) {
-              importErrors.push({
+              return {
+                ok: false,
+                item,
                 athleteId,
-                name: item?.name || athleteId,
                 error: err instanceof Error ? err.message : 'Nepodařilo se načíst.',
-              });
+              };
             }
+          });
+
+          for (const entry of fetched) {
+            if (!entry.ok) {
+              importErrors.push({
+                athleteId: entry.athleteId,
+                name: entry.item?.name || entry.athleteId,
+                error: entry.error,
+              });
+              continue;
+            }
+            const displayName =
+              String(entry.item?.name || '').replace(/\s*\(já\)\s*$/i, '').trim() ||
+              entry.synced.profileName ||
+              entry.athleteId;
+            store.upsertPlayer(room.code, {
+              name: displayName,
+              athleteId: entry.synced.athleteId,
+              source: 'followed',
+              activities: entry.synced.activities,
+              wellness: entry.synced.wellness,
+              events: entry.synced.events || [],
+              omittedStravaCount: entry.synced.omittedStravaCount,
+              skipSave: true,
+            });
+            importedCount += 1;
           }
           if (importedCount > 0) {
             store.save({ roomCode: room.code });
@@ -701,7 +753,7 @@ export function createArenaServer({
           });
         }
 
-        // POST /api/rooms/:code/sync (refresh all API & followed players in room)
+        // POST /api/rooms/:code/sync (refresh all or a batch of API & followed players in room)
         if (method === 'POST' && subRoute === 'sync') {
           if (enforceRateLimit('heavySync', req, res)) return;
           const room = store.getRoom(roomCode);
@@ -709,66 +761,102 @@ export function createArenaServer({
             return sendJson(res, 404, { error: `Místnost „${roomCode}“ nebyla nalezena.` });
           }
 
+          const body = await readJsonBody(req).catch(() => ({}));
+          const requestedIds =
+            Array.isArray(body?.playerIds) && body.playerIds.length > 0
+              ? new Set(body.playerIds.map((id) => String(id)))
+              : null;
+          const skipGpsPrefetch = Boolean(body?.skipGpsPrefetch);
+
           const roomTeamKey = store.getRoomTeamApiKey(room);
-          const results = [];
+          const syncTargets = [];
           for (const player of room.players) {
             if (player.hidden) continue;
+            if (requestedIds && !requestedIds.has(String(player.id))) continue;
             const personalKey =
               player.source === 'api' && player.encryptedApiKey ? store.getPlayerApiKey(player) : null;
             const keyToUse = personalKey || (player.source === 'followed' ? roomTeamKey : null);
             if (!keyToUse) continue;
+            syncTargets.push({ player, keyToUse });
+          }
 
+          const syncedBatch = await mapWithConcurrency(syncTargets, 4, async ({ player, keyToUse }) => {
             try {
               const synced = await syncFn({
                 athleteId: player.athleteId || '0',
                 apiKey: keyToUse,
               });
-              store.updatePlayerSyncData(room.code, player.id, synced);
-              const evList = Array.isArray(synced.events) ? synced.events : [];
-              const decCount = evList.filter((e) =>
-                /rozhodov/.test(
-                  String(e.name || '')
-                    .normalize('NFD')
-                    .replace(/[\u0300-\u036f]/g, '')
-                    .toLowerCase()
-                )
-              ).length;
-              results.push({
-                id: player.id,
-                name: player.name,
-                status: 'ok',
-                count: synced.activities.length,
-                eventsCount: evList.length,
-                decisionsCount: decCount,
-              });
+              return { ok: true, player, synced };
             } catch (err) {
-              results.push({ id: player.id, name: player.name, status: 'error', error: err.message });
+              return {
+                ok: false,
+                player,
+                error: err instanceof Error ? err.message : 'Synchronizace selhala.',
+              };
+            }
+          });
+
+          const results = [];
+          let anyUpdated = false;
+          for (const item of syncedBatch) {
+            if (!item.ok) {
+              results.push({
+                id: item.player.id,
+                name: item.player.name,
+                status: 'error',
+                error: item.error,
+              });
+              continue;
+            }
+            const { player, synced } = item;
+            store.updatePlayerSyncData(room.code, player.id, synced, { skipSave: true });
+            anyUpdated = true;
+            const evList = Array.isArray(synced.events) ? synced.events : [];
+            const decCount = evList.filter((e) =>
+              /rozhodov/.test(
+                String(e.name || '')
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, '')
+                  .toLowerCase()
+              )
+            ).length;
+            results.push({
+              id: player.id,
+              name: player.name,
+              status: 'ok',
+              count: synced.activities.length,
+              eventsCount: evList.length,
+              decisionsCount: decCount,
+            });
+          }
+
+          // Auto pre-fetch GPS for up to 8 newest outdoor workouts (last 30d) so new trainings appear on Map automatically
+          let gpsPrefetch = { checkedCount: 0, withGpsCount: 0 };
+          if (!skipGpsPrefetch) {
+            const { oldest: recentOldest, newest: recentNewest } = getPeriodRange('30d');
+            const gpsEntries = [];
+            for (const player of room.players) {
+              if (player.hidden || player.isDemo) continue;
+              const personalKey =
+                player.source === 'api' && player.encryptedApiKey ? store.getPlayerApiKey(player) : null;
+              const keyToUse = personalKey || (player.source === 'followed' ? roomTeamKey : null) || roomTeamKey;
+              if (!keyToUse) continue;
+              gpsEntries.push({ activities: player.activities || [], apiKey: keyToUse });
+            }
+            if (gpsEntries.length > 0) {
+              gpsPrefetch = await syncRoomGpsRoundRobin({
+                playerEntries: gpsEntries,
+                maxBatch: 8,
+                oldest: recentOldest,
+                newest: recentNewest,
+                layer: 'all',
+                fetchMapFn,
+              }).catch(() => ({ checkedCount: 0, withGpsCount: 0 }));
             }
           }
-          // Auto pre-fetch GPS for up to 8 newest outdoor workouts (last 30d) so new trainings appear on Map automatically
-          const { oldest: recentOldest, newest: recentNewest } = getPeriodRange('30d');
-          const gpsEntries = [];
-          for (const player of room.players) {
-            if (player.hidden || player.isDemo) continue;
-            const personalKey =
-              player.source === 'api' && player.encryptedApiKey ? store.getPlayerApiKey(player) : null;
-            const keyToUse = personalKey || (player.source === 'followed' ? roomTeamKey : null) || roomTeamKey;
-            if (!keyToUse) continue;
-            gpsEntries.push({ activities: player.activities || [], apiKey: keyToUse });
-          }
-          const gpsPrefetch =
-            gpsEntries.length > 0
-              ? await syncRoomGpsRoundRobin({
-                  playerEntries: gpsEntries,
-                  maxBatch: 8,
-                  oldest: recentOldest,
-                  newest: recentNewest,
-                  layer: 'all',
-                  fetchMapFn,
-                }).catch(() => ({ checkedCount: 0, withGpsCount: 0 }))
-              : { checkedCount: 0, withGpsCount: 0 };
-          if (gpsPrefetch.checkedCount > 0) {
-            store.save();
+
+          if (anyUpdated || gpsPrefetch.checkedCount > 0) {
+            store.save({ roomCode: room.code });
           }
           await store.flush();
 

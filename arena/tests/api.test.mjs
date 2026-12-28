@@ -518,6 +518,106 @@ test('Room & player management: hide/unhide vs admin-only delete, admin verify b
   }
 });
 
+test('POST /api/rooms/:code/sync supports batched playerIds and skipGpsPrefetch without losing players', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-batch-sync-'));
+  const syncedAthleteIds = [];
+  let gpsCalls = 0;
+
+  const mockSyncFn = async ({ athleteId }) => {
+    syncedAthleteIds.push(athleteId);
+    return {
+      athleteId,
+      profileName: `Hráč ${athleteId}`,
+      activities: [
+        {
+          id: `act-${athleteId}-1`,
+          date: new Date().toISOString().slice(0, 10),
+          type: 'Kayaking',
+          name: 'Kanoepolo trénink',
+          layer: 'water',
+          moving_time: 3600,
+          distance: 5000,
+          icu_training_load: 65,
+          average_heartrate: 150,
+        },
+      ],
+      wellness: [{ id: new Date().toISOString().slice(0, 10), ctl: 55, atl: 50 }],
+      events: [],
+      omittedStravaCount: 0,
+    };
+  };
+
+  const mockFetchMapFn = async () => {
+    gpsCalls += 1;
+    return null;
+  };
+
+  const { server } = createArenaServer({
+    dataDir: tmpDir,
+    syncFn: mockSyncFn,
+    fetchMapFn: mockFetchMapFn,
+    remotePersistence: null,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    const createRes = await fetch(`${baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Batch Team',
+        code: 'BATCH-1',
+        teamApiKey: 'team_key_batch',
+        selectedAthletes: [
+          { athleteId: 'i1', name: 'A' },
+          { athleteId: 'i2', name: 'B' },
+          { athleteId: 'i3', name: 'C' },
+          { athleteId: 'i4', name: 'D' },
+          { athleteId: 'i5', name: 'E' },
+        ],
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    assert.equal(created.importedCount, 5);
+
+    const race = await (await fetch(`${baseUrl}/api/rooms/BATCH-1/race`)).json();
+    assert.equal(race.standings.length, 5);
+
+    syncedAthleteIds.length = 0;
+    gpsCalls = 0;
+
+    // Batch 1: first 2 players with skipGpsPrefetch: true
+    const batch1Ids = race.standings.slice(0, 2).map((p) => p.id);
+    const sync1 = await fetch(`${baseUrl}/api/rooms/BATCH-1/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerIds: batch1Ids, skipGpsPrefetch: true }),
+    });
+    assert.equal(sync1.status, 200);
+    const s1 = await sync1.json();
+    assert.equal(s1.syncedCount, 2);
+    assert.equal(gpsCalls, 0);
+
+    // Batch 2: remaining 3 players with skipGpsPrefetch: false
+    const batch2Ids = race.standings.slice(2).map((p) => p.id);
+    const sync2 = await fetch(`${baseUrl}/api/rooms/BATCH-1/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerIds: batch2Ids, skipGpsPrefetch: false }),
+    });
+    assert.equal(sync2.status, 200);
+    const s2 = await sync2.json();
+    assert.equal(s2.syncedCount, 3);
+    assert.equal(syncedAthleteIds.length, 5);
+    assert.ok(gpsCalls > 0);
+  } finally {
+    server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 
